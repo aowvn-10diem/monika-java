@@ -7,12 +7,14 @@ Host: `http://api.justmonika.top` (HTTP cổng 80 cho máy Java cũ). Worker `mo
 - Contract nhị phân giữa Worker, web và app Java: xem project memory `monika-api-contract`.
 - Cách đăng bài: `../blogspot/HUONG-DAN-DANG-BAI.md`.
 
-Biến cấu hình: `API_HOST`, `BLOG_URL` (plain text), `SYNC_TOKEN` (secret, dùng cho `/v1/sync?t=` chạy tay một lượt quét).
+Biến cấu hình: `API_HOST`, `BLOG_URL` (plain text), `SYNC_TOKEN` (secret, dùng cho `/v1/sync?t=` hoặc header `x-token` chạy tay một lượt quét).
+
+Phòng vệ: Cloudflare WAF chặn nước ngoài VN/LA/NL/SG, đường dẫn lạ và công cụ cào ngay ở cạnh (không tốn lượt Worker); header `x-monika-key` (giá trị nằm trong rule R1 của zone) cho test từ ngoài các nước đó. Trong Worker: `RL_AUTH` (20/phút/IP) cho đường cần token, `RL_LIST` cho danh sách, và `RL_DL_OP`, `RL_SEARCH_OP`, `RL_LIST_OP` là ngưỡng riêng cho Opera Mini (nhiều người dùng chung vài IP Singapore). Lỗi 500 chỉ trả "error", chi tiết nằm trong log Worker.
 Link JAR: GitHub, Google Drive, host riêng. Pixeldrain chặn hotlink nên Worker gọi API kèm secret `PD_KEY` (`cloudflare/pd.js`): `jar: https://pixeldrain.com/u/<ID>` dùng được.
 
 ## Up file, icon, kho lưu trữ
 
-- `POST /v1/up?name=<file>&type=game|app&cat=&desc=&net=&hot=&post=0|1` (header `Authorization: Bearer <UP_TOKEN>` hoặc `?token=`) nhận JAR thô, trả JSON gồm link, icon, khối HTML bài đăng. Trang giao diện: `/up`.
+- `POST /v1/up?name=<file>&type=game|app&cat=&desc=&net=&hot=&post=0|1` (header `Authorization: Bearer <UP_TOKEN>` hoặc `x-token`; KHÔNG nhận token trên URL) nhận JAR thô, trả JSON gồm link, icon, khối HTML bài đăng. Trang giao diện: `/up`.
 - `GET /v1/f/<tên>-<hash10>.jar` tải JAR (có Range), `/v1/fi/<hash10>-32|64.png` icon theo file, `/v1/ic/<id>-32|64.png` icon theo mục, `/v1/icons.json` bảng đường dẫn bài → icon cho web.
 - `/v1/admin/files`, `/v1/admin/del` (cần token) xem thống kê và xóa file.
 - Kho lưu: R2 (binding `R2`, tạo bucket `monika-files`) → GitHub (`GH_TOKEN`, repo `GH_REPO`, tối đa 20MB mỗi file, giới hạn mềm 0,9GB) → KV `FILES` (tối đa 25MB mỗi file, giới hạn mềm 0,9GB). Chưa bật R2 thì tự dùng KV.

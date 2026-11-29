@@ -56,7 +56,7 @@ export async function pagerJson(env, u, ctx) {
   const ck = new Request("https://pager.invalid/?" + new URLSearchParams(params).toString());
   if (cache) { const hit = await cache.match(ck); if (hit) return hit; }
   let data;
-  try { data = await pagerData(env, params); } catch (e) { return new Response(JSON.stringify({ error: String(e && e.message) }), { status: 502, headers: { ...hdr, "cache-control": "no-store" } }); }
+  try { data = await pagerData(env, params); } catch (e) { console.error("pager", e && e.message); return new Response(JSON.stringify({ error: "pager error" }), { status: 502, headers: { ...hdr, "cache-control": "no-store" } }); }
   const res = new Response(JSON.stringify(data), { headers: hdr });
   if (cache && ctx) ctx.waitUntil(cache.put(ck, res.clone()));
   return res;

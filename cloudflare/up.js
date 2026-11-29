@@ -12,13 +12,18 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": 
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 const clip = (s, n) => { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 
-export function authed(env, req, u) {
-  const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || req.headers.get("x-token") || u.searchParams.get("t") || "";
-  const k = env.UP_TOKEN || "";
-  if (!k || t.length !== k.length) return false;
-  let d = 0;
-  for (let i = 0; i < k.length; i++) d |= k.charCodeAt(i) ^ t.charCodeAt(i);
+// So sánh hằng thời gian (không lộ độ dài chung qua thời gian trả lời).
+export function sameToken(t, k) {
+  t = String(t || ""); k = String(k || "");
+  if (!k) return false;
+  let d = t.length ^ k.length;
+  for (let i = 0; i < k.length; i++) d |= k.charCodeAt(i) ^ (t.charCodeAt(i) || 0);
   return d === 0;
+}
+// Token chỉ nhận qua header (Authorization: Bearer hoặc x-token). Không nhận ?t= vì URL lọt vào log và Referer.
+export function authed(env, req, u) {
+  const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || req.headers.get("x-token") || "";
+  return sameToken(t, env.UP_TOKEN);
 }
 
 export const hostOf = (env) => env.API_HOST || "api.justmonika.top";

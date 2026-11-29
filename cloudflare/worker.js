@@ -2,7 +2,7 @@
 // Nguồn dữ liệu: feed Blogger (BLOG_URL). Cron quét từng trang 40 bài, xóa mục mất khỏi blog sau mỗi vòng quét.
 
 import { pdDirect, upstream, pdServe, pdImage, pdIds, pdAlias, ALIAS_RE } from "./pd.js";
-import { UP_PAGE, handleUpload, fileDownload, fileJad, itemFile, iconOfItem, iconOfFile, iconsJson, ingestExternal, backfillIcons, admin } from "./up.js";
+import { sameToken, UP_PAGE, handleUpload, fileDownload, fileJad, itemFile, iconOfItem, iconOfFile, iconsJson, ingestExternal, backfillIcons, admin } from "./up.js";
 import { serveFile } from "./store.js";
 import { resolveCat, typeFromLabels, isTypeLabel, ITEM_TYPES, parseTags, parsePlat, parseRes, guessTags, parseKey, orderFor, fetchRows, jsonItem, countDownload, tooFast, hotlinked, recompute, statsJson, catsJson, menuJson, resBits } from "./rank.js";
 import { pagerJson } from "./pager.js";
@@ -456,7 +456,7 @@ async function download(env, ctx, req, n, ext) {
   if (ext === "jad") {
     let jad = it.file_h ? await fileJad(env, n, origin) : it.jad_text;
     if (!jad) {
-      try { jad = await buildJad(env, { ...it, title: "" }, origin); } catch (e) { return text("jad error: " + e.message, 502); }
+      try { jad = await buildJad(env, { ...it, title: "" }, origin); } catch (e) { console.error("jad", e && e.message); return text("jad error", 502); }
     }
     return new Response(jad, { headers: { "content-type": "text/vnd.sun.j2me.app-descriptor; charset=utf-8", "cache-control": "no-cache" } });
   }
@@ -496,6 +496,8 @@ export default {
       const u = new URL(req.url);
       const p = u.pathname;
       let m;
+      // đường cần token: chặn dò token theo IP trước khi so sánh
+      if ((p === "/v1/up" || p === "/v1/sync" || p.startsWith("/v1/admin/")) && (await tooFast(env, req, "RL_AUTH"))) return tooMany();
       if (p === "/" || p === "/v1") return text("Monika API v1\n");
       if (p === "/v1/home.bin") return await home(env);
       if (p === "/v1/home2.bin") return await home2(env, false);
@@ -503,9 +505,10 @@ export default {
       if ((m = /^\/v1\/(l|l2)\/([a-z0-9.]+)\/(\d+)\.bin$/.exec(p))) {
         const page = Math.min(parseInt(m[3], 10), 4000), q = parseKey(m[2]);
         if (!q) return text("bad key", 404);
+        if (await tooFast(env, req, "RL_LIST")) return tooMany();
         return await (m[1] === "l2" ? list2 : list)(env, q.where, q.binds, q.where.startsWith("i.n=?") ? 0 : page, await orderFor(env, q.sort, q.screen), q.types);
       }
-      if (p === "/v1/list.json") return await listJson(env, u.searchParams.get("key") || "new", Math.min(Math.max(parseInt(u.searchParams.get("page") || "0", 10) || 0, 0), 4000));
+      if (p === "/v1/list.json") return (await tooFast(env, req, "RL_LIST")) ? tooMany() : await listJson(env, u.searchParams.get("key") || "new", Math.min(Math.max(parseInt(u.searchParams.get("page") || "0", 10) || 0, 0), 4000));
       if (p === "/v1/stats.json") return jsonResp(await statsJson(env, u.searchParams.get("ids"), u.searchParams.get("paths")));
       if (p === "/v1/cats.json") return jsonResp(await catsJson(env), 200, 300);
       if (p === "/v1/menu.json") return jsonResp(await menuJson(env), 200, 300);
@@ -556,12 +559,13 @@ export default {
       if ((m = /^\/v1\/fi\/([0-9a-f]{10})-(32|64)\.png$/.exec(p))) return await iconOfFile(env, m[1], parseInt(m[2], 10));
       if (p === "/v1/icons.json") return await iconsJson(env);
       if (p === "/v1/banners.json") return await bannersJson(env, (u.searchParams.get("slot") || "").toLowerCase());
-      if (p === "/v1/sync" && env.SYNC_TOKEN && u.searchParams.get("t") === env.SYNC_TOKEN) {
+      if (p === "/v1/sync" && env.SYNC_TOKEN && sameToken(u.searchParams.get("t") || req.headers.get("x-token"), env.SYNC_TOKEN)) {
         return text(JSON.stringify(await syncStep(env)));
       }
       return text("not found", 404);
     } catch (e) {
-      return text("error: " + (e && e.message), 500);
+      console.error("worker", e && e.message); // chi tiết lỗi chỉ ghi log, không trả cho người gọi
+      return text("error", 500);
     }
   },
   async scheduled(ev, env, ctx) {

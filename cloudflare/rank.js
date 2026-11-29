@@ -143,7 +143,9 @@ export async function countDownload(env, req, n) {
 }
 
 // Chặn tải dồn dập: binding RL_DL (6 lần/phút/IP) nếu đã khai trong cấu hình Worker; chỉ áp cho lần bắt đầu tải, không áp cho Range tiếp theo.
+// Opera Mini dồn nhiều người dùng vào vài IP máy chủ Opera, nên nếu có binding <tên>_OP thì dùng ngưỡng riêng (cao hơn) cho UA Opera Mini.
 export async function tooFast(env, req, binding) {
+  if (/Opera Mini/i.test(req.headers.get("user-agent") || "") && env[binding + "_OP"]) binding += "_OP";
   const rl = env[binding];
   if (!rl || typeof rl.limit !== "function") return false;
   const rg = req.headers.get("range");

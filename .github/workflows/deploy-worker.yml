@@ -74,6 +74,7 @@ jobs:
           node cloudflare/test/r2guard.test.mjs
           node cloudflare/test/feedback.test.mjs
           node cloudflare/test/bdk.test.mjs
+          node cloudflare/test/defense.test.mjs
       - name: Deploy Worker
         if: ${{ inputs.mode != 'seed-pic' }}
         working-directory: cloudflare
@@ -85,11 +86,15 @@ jobs:
           npx --yes wrangler@4 deploy
       - name: Kiểm tra endpoint sau deploy
         if: ${{ inputs.mode != 'seed-pic' }}
+        env:
+          MONIKA_KEY: ${{ secrets.MONIKA_KEY }}
         run: |
+          # Cloudflare WAF chặn nước ngoài VN/LA/NL/SG (runner ở Mỹ) và UA curl; header x-monika-key (giá trị trong rule R1 của zone) cho qua.
+          if [ -z "$MONIKA_KEY" ]; then echo "::warning::Thiếu secret MONIKA_KEY, bỏ qua kiểm tra endpoint (runner bị WAF chặn 403). Đặt secret = giá trị khóa trong rule R1 của Cloudflare."; exit 0; fi
           sleep 10
           fail=0
           for p in "v1/cats.json" "v1/menu.json" "v1/home2.bin" "v1/home3.bin" "v1/list.json?key=pick" "v1/list.json?key=top7" "v1/stats.json" "v1/l/new/0.bin"; do
-            code=$(curl -s -m 20 -o /dev/null -w "%{http_code}" "https://api.justmonika.top/$p")
+            code=$(curl -s -m 20 -H "x-monika-key: $MONIKA_KEY" -o /dev/null -w "%{http_code}" "https://api.justmonika.top/$p")
             echo "$p -> $code"
             [ "$code" = "200" ] || fail=1
           done
