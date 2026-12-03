@@ -42,6 +42,8 @@ final class Repo {
     private static final int IMG_CACHE_BYTES = 200 * 1024;
     private final java.util.Hashtable imgCache = new java.util.Hashtable();
     private final Vector imgOrder = new Vector();
+    /** Cache ảnh bền trong RMS (lần mở sau không phải tải lại). */
+    final ImgStore disk = new ImgStore();
     private int imgBytes;
 
     private final class Worker implements Runnable {
@@ -261,11 +263,18 @@ final class Repo {
                     result = loadList(r.key, r.page);
                 } else {
                     byte[] hit = cachedImage(r.key);
+                    if (hit == null) {
+                        hit = disk.get(url(r.key));
+                        if (hit != null) {
+                            rememberImage(r.key, hit);
+                        }
+                    }
                     if (hit != null) {
                         result = hit;
                     } else {
                         byte[] got = Net.get(url(r.key), suffix, ua, 48 * 1024);
                         rememberImage(r.key, got);
+                        disk.put(url(r.key), got);
                         result = got;
                     }
                 }
