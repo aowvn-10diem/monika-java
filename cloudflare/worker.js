@@ -380,7 +380,10 @@ async function thumbAdmin(env, req, u) {
   const p = u.pathname;
   let m;
   if (p === "/v1/admin/th/list") {
-    const after = Math.max(parseInt(u.searchParams.get("after") || "0", 10) || 0, 0);
+    // Tiết kiệm hạn mức free: R2 khóa ghi hoặc D1/Worker đang ở bậc tiết kiệm thì báo tạm dừng, không giao việc (script tự dừng).
+    const wr = await r2Allow(env, "write");
+    if (!wr.ok || (await ecoOn(env))) return jr({ ok: true, paused: wr.ok ? "đang tiết kiệm hạn mức D1/Worker" : wr.reason, next: 0, have: 0, items: [] });
+    let after = Math.max(parseInt(u.searchParams.get("after") || "0", 10) || 0, 0);
     const lim = Math.min(Math.max(parseInt(u.searchParams.get("limit") || "100", 10) || 100, 1), 500);
     const have = new Set();
     let cursor;
@@ -391,10 +394,20 @@ async function thumbAdmin(env, req, u) {
       if (!l.truncated) break;
       cursor = l.cursor;
     }
-    const rows = (await env.DB.prepare("SELECT n,img FROM items WHERE n>? AND (img LIKE '%/v1/pi/%' OR img LIKE '%/v1/pic/%') ORDER BY n LIMIT ?").bind(after, lim).all()).results;
+    // quét tới khi đủ lim mục thiếu (hoặc hết bảng), tối đa 20 lượt x 500 hàng mỗi lần gọi
     const items = [];
-    for (const r of rows) { const nm = thumbName(env, r.img); if (nm && !have.has(nm)) items.push({ n: r.n, name: nm }); }
-    return jr({ ok: true, next: rows.length === lim ? rows[rows.length - 1].n : 0, have: have.size, items });
+    let next = 0;
+    for (let i = 0; i < 20 && items.length < lim; i++) {
+      const rows = (await env.DB.prepare("SELECT n,img FROM items WHERE n>? AND (img LIKE '%/v1/pi/%' OR img LIKE '%/v1/pic/%') ORDER BY n LIMIT 500").bind(after).all()).results;
+      for (const r of rows) {
+        after = r.n;
+        const nm = thumbName(env, r.img);
+        if (nm && !have.has(nm)) { items.push({ n: r.n, name: nm }); if (items.length >= lim) break; }
+      }
+      next = rows.length === 500 || items.length >= lim ? after : 0;
+      if (rows.length < 500) break;
+    }
+    return jr({ ok: true, next, have: have.size, items });
   }
   if ((m = /^\/v1\/admin\/th\/orig\/(\d+)$/.exec(p))) {
     const r = await shot(env, parseInt(m[1], 10), 320, 320, true);
