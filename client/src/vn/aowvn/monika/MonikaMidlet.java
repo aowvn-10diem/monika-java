@@ -27,7 +27,7 @@ import javax.microedition.midlet.MIDletStateChangeException;
  *   Monika-Fullscreen 0 = chế độ thường (giữ thanh trạng thái); mặc định toàn màn hình, tự vẽ phím mềm
  */
 public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.Callback {
-    static final String VERSION = "0.7.2";
+    static final String VERSION = "0.7.3";
 
     private static final int LIST_APPS = 0;
     private static final int LIST_GAMES = 1;
@@ -944,6 +944,13 @@ public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.
         show(d);
     }
 
+    /** Mở màn ủng hộ từ menu Tùy chọn (không tính vào mốc nhắc sau lượt tải). */
+    private void openDonate() {
+        DonateCanvas d = new DonateCanvas(this, isFull());
+        d.setCommandListener(this);
+        show(d);
+    }
+
     void donateClose(DonateCanvas d) {
         back();
     }
@@ -1142,8 +1149,9 @@ public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.
         p.addItem(Vi.tr(mi(6, "Kiểm tra mạng")));
         p.addItem(Vi.tr(mi(7, "Kiểm tra phím")));
         p.addItem(Vi.tr(mi(8, "Góp ý / báo lỗi")));
+        p.addItem(Vi.tr(mi(9, "Ủng hộ Monika <3")));
         if (updateUrl.length() > 0) {
-            p.addItem(Vi.tr(mi(9, "Cập nhật Monika " + updateVer)));
+            p.addItem(Vi.tr(mi(10, "Cập nhật Monika " + updateVer)));
         }
         show(p);
     }
@@ -1318,7 +1326,9 @@ public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.
             openKeyTest();
         } else if (i == 7) {
             openFeedback(0, null);
-        } else if (hasUpdate && i == 8) {
+        } else if (i == 8) {
+            openDonate();
+        } else if (hasUpdate && i == 9) {
             installUpdate();
         }
     }

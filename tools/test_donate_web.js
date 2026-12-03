@@ -44,7 +44,7 @@ const html = execFileSync('python3', [path.join(__dirname, 'mock_web_api.py')],
     ok(!!(await pg.$('#mkd')), n + ' khong hien o luot 2');
     if (await pg.$('#mkd')) {
       const txt = await pg.$eval('#mkd', e => e.textContent);
-      ok(/Giữ Monika luôn miễn phí/.test(txt) && /duy trì hệ thống ổn định/.test(txt) && /<3/.test(txt) && /9021870093495, ngân hàng Timo/.test(txt), n + ' noi dung ' + txt);
+      ok(/Giữ Monika luôn miễn phí/.test(txt) && /duy trì hệ thống ổn định/.test(txt) && /<3/.test(txt) && /NGÂN HÀNG TIMO/.test(txt) && /Số tài khoản/.test(txt), n + ' noi dung ' + txt);
       ok(await pg.$eval('#mkd .mkd-qr', i => i.complete && i.naturalWidth === 270), n + ' anh QR chua nap');
       ok(await pg.$eval('#mkd input', i => i.value === '9021870093495'), n + ' o STK');
       ok(await pg.$eval('#mkd', e => e.scrollWidth <= e.clientWidth + 1), n + ' tran ngang');
