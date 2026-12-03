@@ -49,4 +49,17 @@ assert.equal(r.status, 200); assert.equal(store.get("th/waptai-img-bbbbbbbbbbbb.
 // 7) sau khi put, /v1/sc dùng thumbnail mới
 r = await get("/v1/sc/2-100x80.jpg");
 assert.equal(r.headers.get("x-monika-th"), "1"); assert.equal((await r.arrayBuffer()).byteLength, 2500);
+// 8) R2 khóa ghi (lưu trữ >= 90%): list báo tạm dừng, không giao việc; put bị từ chối
+import { DatabaseSync } from "node:sqlite";
+import { r2Reset } from "../r2guard.js";
+const sq = new DatabaseSync(":memory:");
+sq.exec("CREATE TABLE files(k TEXT, store TEXT, size INTEGER); CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)");
+sq.prepare("INSERT INTO meta(k,v) VALUES('r2x:bytes','9.5e9')").run();
+const DB2 = { prepare(sql) { const s2 = { args: [], bind(...a) { s2.args = a; return s2; }, first: async () => sq.prepare(sql).get(...s2.args) || null, all: async () => ({ results: sq.prepare(sql).all(...s2.args) }), run: async () => { const r = sq.prepare(sql).run(...s2.args); return { meta: { changes: Number(r.changes), rows_written: 0 } }; } }; return s2; }, batch: async () => [] };
+r2Reset();
+const env2 = { ...env, DB: DB2 };
+r = await w.fetch(new Request("http://api.test/v1/admin/th/list", { headers: H }), env2, ctx);
+j = await r.json(); assert.ok(j.paused, "tạm dừng khi R2 khóa ghi"); assert.deepEqual(j.items, []);
+r = await w.fetch(new Request("http://api.test/v1/admin/th/put/x.jpg", { method: "PUT", headers: H, body: jpg(500) }), env2, ctx);
+assert.equal(r.status, 503);
 console.log("thumb.test ok");

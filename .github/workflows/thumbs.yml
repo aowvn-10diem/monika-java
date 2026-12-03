@@ -1,0 +1,40 @@
+name: thumbs
+
+# Sinh thumbnail 3-4 KB cho ảnh minh họa game mới crawl (nguồn pic/pi) rồi đẩy vào R2 qua Worker, để lưới ảnh app tải nhanh.
+# Chỉ làm mục CÒN THIẾU thumbnail, tối đa 150 ảnh mỗi lượt (khoảng 300 lượt gọi Worker, vài trăm thao tác R2: dưới 1% hạn mức free).
+# Worker tự báo "tạm dừng" khi R2 khóa ghi hoặc D1/Worker đang ở bậc tiết kiệm (r2guard.js); script dừng êm, lần sau chạy tiếp.
+# Cần 2 secret của repo: THUMB_TOKEN (trùng secret THUMB_TOKEN của Worker monika-api), MONIKA_KEY (khóa header x-monika-key của tường lửa Cloudflare;
+# runner GitHub ở Mỹ nên bị chặn nếu thiếu). Chưa có secret thì job chỉ cảnh báo rồi thoát, không lỗi.
+# Chạy tay: tab Actions > thumbs > Run workflow.
+on:
+  schedule:
+    - cron: "17 19 * * *" # 02:17 giờ Việt Nam mỗi ngày
+  workflow_dispatch:
+
+concurrency:
+  group: thumbs
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  thumbs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: Sinh thumbnail cho mục còn thiếu
+        env:
+          THUMB_TOKEN: ${{ secrets.THUMB_TOKEN }}
+          MONIKA_KEY: ${{ secrets.MONIKA_KEY }}
+        run: |
+          if [ -z "$THUMB_TOKEN" ] || [ -z "$MONIKA_KEY" ]; then
+            echo "::warning::Chưa đặt secret THUMB_TOKEN / MONIKA_KEY của repo, bỏ qua lượt này"
+            exit 0
+          fi
+          python3 tools/make_thumbs.py --max 150 --workers 4

@@ -27,7 +27,7 @@ import javax.microedition.midlet.MIDletStateChangeException;
  *   Monika-Fullscreen 0 = chế độ thường (giữ thanh trạng thái); mặc định toàn màn hình, tự vẽ phím mềm
  */
 public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.Callback {
-    static final String VERSION = "0.7.1";
+    static final String VERSION = "0.7.2";
 
     private static final int LIST_APPS = 0;
     private static final int LIST_GAMES = 1;
@@ -153,6 +153,7 @@ public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.
 
     protected void destroyApp(boolean unconditional) {
         store.save();
+        repo.disk.close();
     }
 
     private String prop(String key) {

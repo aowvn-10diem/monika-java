@@ -12,6 +12,7 @@ Chạy: python3 tools/make_thumbs.py [--box 144] [--quality 70] [--max N] [--dry
 Chạy lại nhiều lần được: chỉ làm các mục còn thiếu thumbnail.
 """
 import argparse, io, json, os, sys, urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     from PIL import Image
@@ -50,31 +51,50 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--box", type=int, default=144)
     ap.add_argument("--quality", type=int, default=70)
-    ap.add_argument("--max", type=int, default=0, help="dừng sau N thumbnail (0 = hết)")
+    ap.add_argument("--max", type=int, default=int(os.environ.get("THUMB_MAX", "0")), help="dừng sau N thumbnail mỗi lượt (0 = hết; chạy định kỳ nên đặt 150)")
     ap.add_argument("--dry", action="store_true", help="chỉ in, không đẩy lên")
+    ap.add_argument("--workers", type=int, default=4, help="số luồng song song (mặc định 4)")
     a = ap.parse_args()
     if not TOKEN:
         sys.exit("Thiếu THUMB_TOKEN")
-    after, done, fail, before, afterb = 0, 0, 0, 0, 0
+    after, done, fail, before, afterb, stop = 0, 0, 0, 0, 0, False
     while True:
-        j = json.loads(req("/v1/admin/th/list?after=%d&limit=200" % after))
-        for it in j["items"]:
-            if a.max and done >= a.max:
-                break
-            try:
-                raw = req("/v1/admin/th/orig/%d" % it["n"])
-                th = make_thumb(raw, a.box, a.quality)
-                if len(th) >= len(raw):  # ảnh gốc đã nhỏ hơn: giữ gốc (vẫn phải là JPEG)
-                    th = raw if raw[:2] == b"\xff\xd8" else th
-                if not a.dry:
-                    req("/v1/admin/th/put/" + it["name"], "PUT", th, "image/jpeg")
-                done += 1
-                before += len(raw)
-                afterb += len(th)
-                print("%6d %-34s %6d -> %5d B" % (it["n"], it["name"], len(raw), len(th)), flush=True)
-            except (urllib.error.URLError, OSError, ValueError) as e:
-                fail += 1
-                print("%6d %-34s LỖI %s" % (it["n"], it["name"], e), file=sys.stderr, flush=True)
+        j = json.loads(req("/v1/admin/th/list?after=%d&limit=%d" % (after, min(200, (a.max - done) if a.max else 200))))
+        if j.get("paused"):  # Worker đang giữ hạn mức free (R2 khóa ghi / chế độ tiết kiệm): dừng êm, lần sau chạy tiếp
+            print("Tạm dừng, Worker đang tiết kiệm hạn mức: %s" % j["paused"])
+            return 0
+        items = j["items"][: (a.max - done) if a.max else None]
+
+        def one(it):
+            raw = req("/v1/admin/th/orig/%d" % it["n"])
+            th = make_thumb(raw, a.box, a.quality)
+            if len(th) >= len(raw):  # ảnh gốc đã nhỏ hơn: giữ gốc (vẫn phải là JPEG)
+                th = raw if raw[:2] == b"\xff\xd8" else th
+            if not a.dry:
+                req("/v1/admin/th/put/" + it["name"], "PUT", th, "image/jpeg")
+            return it, len(raw), len(th)
+
+        with ThreadPoolExecutor(max_workers=max(a.workers, 1)) as ex:
+            futs = [(it, ex.submit(one, it)) for it in items]
+            for it, f in futs:
+                try:
+                    _, rl, tl = f.result()
+                    done += 1
+                    before += rl
+                    afterb += tl
+                    print("%6d %-34s %6d -> %5d B" % (it["n"], it["name"], rl, tl), flush=True)
+                except urllib.error.HTTPError as e:
+                    if e.code == 503:  # R2 khóa ghi giữa chừng: dừng cả lượt, không tính là lỗi
+                        stop = True
+                        continue
+                    fail += 1
+                    print("%6d %-34s LỖI %s" % (it["n"], it["name"], e), file=sys.stderr, flush=True)
+                except (urllib.error.URLError, OSError, ValueError) as e:
+                    fail += 1
+                    print("%6d %-34s LỖI %s" % (it["n"], it["name"], e), file=sys.stderr, flush=True)
+        if stop:
+            print("Dừng: R2 khóa ghi (hạn mức free), lần sau chạy tiếp")
+            break
         if (a.max and done >= a.max) or not j["next"]:
             break
         after = j["next"]
