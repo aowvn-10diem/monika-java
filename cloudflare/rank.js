@@ -303,7 +303,7 @@ export async function recompute(env, now = Date.now()) {
     if (!c || c.d1 !== w.d1 || c.d7 !== w.d7 || c.score !== w.score) st.push(db.prepare("UPDATE items SET d1=?,d7=?,score=? WHERE n=?").bind(w.d1, w.d7, w.score, n));
   }
   for (const n of cur.keys()) if (!want.has(n)) st.push(db.prepare("UPDATE items SET d1=0,d7=0,score=0 WHERE n=?").bind(n));
-  st.push(db.prepare("INSERT INTO meta(k,v) VALUES('tot7',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(String(tot7)));
+  st.push(db.prepare("INSERT INTO meta(k,v) VALUES('tot7',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE meta.v IS NOT excluded.v").bind(String(tot7)));
   for (let i = 0; i < st.length; i += 50) await db.batch(st.slice(i, i + 50));
   // dọn dữ liệu cũ mỗi ngày một lần
   const last = parseInt(((await db.prepare("SELECT v FROM meta WHERE k='dl_clean'").first()) || {}).v || "0", 10);

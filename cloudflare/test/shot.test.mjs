@@ -6,7 +6,8 @@ const calls = [];
 const stmt = (sql) => ({
   sql, args: [],
   bind(...a) { this.args = a; return this; },
-  async first() { return sql.includes("SELECT img FROM items") ? { img: "https://blogger.googleusercontent.com/img/b/R29v/AVvX/s1600/shot.png" } : null; },
+  async first() { return sql.includes("SELECT img FROM items") ? { img: "https://blogger.googleusercontent.com/img/b/R29v/AVvX/s1600/shot.png" } : sql.includes("COUNT(*)") ? { c: 0 } : null; },
+  async all() { return { results: [] }; },
   async run() { calls.push(this); },
 });
 const batches = [];
