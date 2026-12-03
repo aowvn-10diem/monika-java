@@ -132,13 +132,14 @@ async function syncStep(env) {
   if (!base) return { skipped: "no BLOG_URL" };
   const db = env.DB;
   const cursor = parseInt(await getMeta(db, "cursor", "1"), 10) || 1;
-  const sweep = parseInt(await getMeta(db, "sweep", "1"), 10) || 1;
+  const sweep = 0; // cột sweep không còn dùng để quét xóa (xem seen:* bên dưới); chỉ giữ cho dòng mới
   const r = await fetch(`${base}/feeds/posts/default?alt=json&orderby=published&start-index=${cursor}&max-results=${FEED_PAGE}`, { headers: { "user-agent": "MonikaSync/1" } });
   if (!r.ok) return { error: "feed " + r.status };
   const feed = (await r.json()).feed || {};
   const entries = feed.entry || [];
   const st = [];
   const pdst = []; // ánh xạ Pixeldrain: batch riêng, lỗi (chưa chạy migration 006) không làm hỏng đồng bộ chính
+  const seen = []; // src các bài thấy ở trang này
   let n = 0;
   for (const e of entries) {
     const p = parseEntry(e);
@@ -147,35 +148,58 @@ async function syncStep(env) {
     if (p.type === "banner") {
       st.push(db.prepare(
         `INSERT INTO banners(src,slot,img,link,alt,updated,sweep) VALUES(?,?,?,?,?,?,?)
-         ON CONFLICT(src) DO UPDATE SET slot=excluded.slot,img=excluded.img,link=excluded.link,alt=excluded.alt,updated=excluded.updated,sweep=excluded.sweep`
+         ON CONFLICT(src) DO UPDATE SET slot=excluded.slot,img=excluded.img,link=excluded.link,alt=excluded.alt,updated=excluded.updated
+         WHERE banners.slot IS NOT excluded.slot OR banners.img IS NOT excluded.img OR banners.link IS NOT excluded.link OR banners.alt IS NOT excluded.alt OR banners.updated IS NOT excluded.updated`
       ).bind(p.src, (p.meta.slot || "top").toLowerCase(), p.img, p.meta.link || "", p.meta.alt || p.title, p.updated, sweep));
+      seen.push(p.src);
       continue;
     }
-    for (const id of p.pds || []) pdst.push(db.prepare("INSERT INTO pd_links(pd,src) VALUES(?,?) ON CONFLICT(pd) DO UPDATE SET src=excluded.src").bind(id, p.src));
+    seen.push(p.src);
+    for (const id of p.pds || []) pdst.push(db.prepare("INSERT INTO pd_links(pd,src) VALUES(?,?) ON CONFLICT(pd) DO UPDATE SET src=excluded.src WHERE pd_links.src IS NOT excluded.src").bind(id, p.src));
     if (p.catUnknown) st.push(db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)").bind("unk:" + p.catUnknown.slice(0, 60), p.alt || p.src));
     st.push(db.prepare(
       `INSERT INTO items(src,type,title,norm,cat_n,ver,size_kb,price,jar,descr,url,flags,published,updated,sweep,img,file_h,tags,plat,res)
        VALUES(?,?,?,?,?,?,COALESCE(NULLIF(?,0),(SELECT MAX(1,(size+512)/1024) FROM files WHERE k=?),0),?,?,?,?,?,?,?,?,?,(SELECT k FROM files WHERE k=?),?,?,?)
        ON CONFLICT(src) DO UPDATE SET type=excluded.type,title=excluded.title,norm=excluded.norm,cat_n=excluded.cat_n,ver=excluded.ver,tags=excluded.tags,plat=excluded.plat,res=excluded.res,
          size_kb=CASE WHEN excluded.size_kb>0 THEN excluded.size_kb ELSE items.size_kb END,
-         price=excluded.price,descr=excluded.descr,url=excluded.url,flags=excluded.flags,published=excluded.published,updated=excluded.updated,sweep=excluded.sweep,
+         price=excluded.price,descr=excluded.descr,url=excluded.url,flags=excluded.flags,published=excluded.published,updated=excluded.updated,
          img=excluded.img,file_h=excluded.file_h,
          jad_text=CASE WHEN items.jar IS NOT excluded.jar THEN NULL ELSE items.jad_text END,
          jar_size=CASE WHEN items.jar IS NOT excluded.jar THEN NULL ELSE items.jar_size END,
          ic32=CASE WHEN items.jar IS NOT excluded.jar THEN NULL ELSE items.ic32 END,
          ic64=CASE WHEN items.jar IS NOT excluded.jar THEN NULL ELSE items.ic64 END,
          icon_state=CASE WHEN items.jar IS NOT excluded.jar THEN NULL ELSE items.icon_state END,
-         jar=excluded.jar`
+         jar=excluded.jar
+       WHERE items.type IS NOT excluded.type OR items.title IS NOT excluded.title OR items.norm IS NOT excluded.norm OR items.cat_n IS NOT excluded.cat_n OR items.ver IS NOT excluded.ver
+         OR items.tags IS NOT excluded.tags OR items.plat IS NOT excluded.plat OR items.res IS NOT excluded.res OR (excluded.size_kb>0 AND items.size_kb IS NOT excluded.size_kb)
+         OR items.price IS NOT excluded.price OR items.descr IS NOT excluded.descr OR items.url IS NOT excluded.url OR items.flags IS NOT excluded.flags
+         OR items.published IS NOT excluded.published OR items.updated IS NOT excluded.updated OR items.img IS NOT excluded.img OR items.file_h IS NOT excluded.file_h OR items.jar IS NOT excluded.jar`
     ).bind(p.src, p.type, p.title, norm(p.title), p.catId || null, p.ver, p.size, p.fileK || "", p.price, p.jar, clip(p.descr, 300), p.alt, p.flags, p.published, p.updated, sweep, p.img || "", p.fileK || "", p.tags, p.plat, p.res));
   }
   const done = entries.length < FEED_PAGE;
+  // Danh sách src thấy ở mỗi trang của lượt quét hiện tại (meta seen:<cursor>), chỉ ghi khi đổi. Thay cho cột sweep: trước đây mỗi lượt quét ghi lại TOÀN BỘ mục (D1 tốn ~90k hàng/ngày).
+  const seenVal = seen.join("\n");
+  if ((await getMeta(db, "seen:" + cursor, null)) !== seenVal) st.push(setMetaStmt(db, "seen:" + cursor, seenVal));
   if (done) {
     if (!(cursor === 1 && entries.length === 0)) {
-      st.push(db.prepare("DELETE FROM items WHERE sweep < ?").bind(sweep));
+      const lists = new Map(((await db.prepare("SELECT k,v FROM meta WHERE k LIKE 'seen:%'").all()).results || []).map((r) => [parseInt(r.k.slice(5), 10), r.v || ""]));
+      lists.set(cursor, seenVal);
+      for (const c of lists.keys()) if (c > cursor) st.push(db.prepare("DELETE FROM meta WHERE k=?").bind("seen:" + c)); // feed ngắn đi: bỏ trang thừa
+      let complete = true; // thiếu danh sách trang nào (ví dụ lượt quét đang dở lúc nâng cấp) thì chưa xóa gì, lượt sau đủ
+      for (let c = 1; c <= cursor; c += FEED_PAGE) if (!lists.has(c)) { complete = false; break; }
+      if (complete) {
+        const all = new Set();
+        for (const [c, v] of lists) if (c <= cursor && v) for (const x of v.split("\n")) all.add(x);
+        const gone = (rows) => (rows || []).map((r) => r.src).filter((x) => !all.has(x));
+        const gi = gone((await db.prepare("SELECT src FROM items WHERE sweep < 999999999").all()).results); // sweep 999999999 = mục up trực tiếp, không quét
+        const gb = gone((await db.prepare("SELECT src FROM banners").all()).results);
+        const total = (await db.prepare("SELECT COUNT(*) c FROM items").first()).c;
+        if (gi.length > Math.max(20, total * 0.2)) st.push(setMetaStmt(db, "sync_warn", `bỏ qua xóa ${gi.length}/${total} mục (nghi feed lỗi) lúc ${new Date().toISOString()}`));
+        else for (let i = 0; i < gi.length; i += 80) { const c = gi.slice(i, i + 80); st.push(db.prepare(`DELETE FROM items WHERE src IN (${c.map(() => "?").join(",")})`).bind(...c)); }
+        for (let i = 0; i < gb.length; i += 80) { const c = gb.slice(i, i + 80); st.push(db.prepare(`DELETE FROM banners WHERE src IN (${c.map(() => "?").join(",")})`).bind(...c)); }
+      }
       st.push(db.prepare("DELETE FROM items WHERE src LIKE 'up-%' AND file_h IN (SELECT file_h FROM items WHERE src NOT LIKE 'up-%' AND file_h IS NOT NULL)"));
-      st.push(db.prepare("DELETE FROM banners WHERE sweep < ?").bind(sweep));
       pdst.push(db.prepare("DELETE FROM pd_links WHERE src NOT IN (SELECT src FROM items)"));
-      st.push(setMetaStmt(db, "sweep", sweep + 1));
     }
     st.push(setMetaStmt(db, "cursor", 1));
     st.push(setMetaStmt(db, "synced", Date.now()));
