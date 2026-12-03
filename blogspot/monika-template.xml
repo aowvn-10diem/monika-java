@@ -184,26 +184,29 @@ pre.mk-meta{display:none}
 .ft .widget{margin:0}
 .ft .widget li{text-align:center;background:none;border:0;justify-content:center;padding:2px}
 /* thong bao ung ho (hien sau khi tai 2 game): man nho la khoi dat o dau trang, PC la lop phu giua man hinh */
-.dn{margin:0 0 12px}
-.dn .dnb{padding:10px 12px;background:#250e48;border:1px solid #3a1a66;border-top:0}
+.dn{margin:0 0 12px;border:2px solid #ff7a1a;border-radius:8px;overflow:hidden}
+.dn h2.st{font-size:16px;letter-spacing:.5px}
+.dn .dnb{padding:10px 12px;background:#250e48}
 .dn .dnb p{margin:0 0 8px;font-size:13px;color:#e4d9f5}
-.dn .mkd-acc{margin:0 0 6px;padding:8px;background:#290f4f;border:1px solid #3a1a66;border-radius:6px}
-.dn .mkd-acc label{display:block;font-size:12px;color:#cdbfe8;margin-bottom:4px}
-.dn .mkd-acc input{display:block;width:100%;padding:6px;margin:0 0 6px;border:1px solid #4a2a7a;border-radius:4px;background:#1f0b3d;color:#fff;font:700 16px monospace;text-align:center}
-.dn .mkd-btn{display:block;width:100%;padding:9px 6px;border:0;border-radius:6px;background:#cc580c;background:linear-gradient(#cc580c,#b44606);color:#fff;font-weight:700;font-size:14px;cursor:pointer}
+.dn .mkd-acc{margin:0 0 6px}
+.dn .mkd-bn{font-size:15px}
+.dn .mkd-acc input{font-size:20px}
 .dn a.dnq{display:block;text-align:center;margin:6px 0 0;padding:6px;color:#ff7a1a}
 .dn .dnqr{display:none;margin:8px auto 0;padding:8px;background:#fff;border-radius:8px;width:230px;max-width:90%;height:auto}
 .dn .dnqr.on{display:block}
+/* the ngan hang (dung chung popup va khoi Ung ho): dai cam co ten ngan hang IN HOA, so tai khoan co lon */
+.mkd-acc{margin:0 0 12px;background:#140729;border:2px solid #ff7a1a;border-radius:10px;overflow:hidden;padding:0 0 10px}
+.mkd-bn{padding:9px 6px;background:#cc580c;background:linear-gradient(#cc580c,#b44606);color:#fff;font-size:17px;font-weight:700;letter-spacing:1px;text-align:center}
+.mkd-acc label{display:block;margin:8px 0 0;font-size:12px;color:#cdbfe8;text-align:center}
+.mkd-acc input{display:block;width:100%;padding:2px 0 8px;margin:0;border:0;background:#140729;color:#fff;font:700 24px/1.2 monospace;text-align:center;letter-spacing:1px}
+.mkd-bw{padding:0 10px}
+.mkd-btn{display:block;width:100%;padding:11px 8px;border:0;border-radius:6px;background:#cc580c;background:linear-gradient(#cc580c,#b44606);color:#fff;font-weight:700;font-size:15px;line-height:1.2;font-family:inherit;text-align:center;cursor:pointer}
 .mkd{background:#1b0a38;border-bottom:3px solid #ff7a1a;padding:14px 12px 18px}
 .mkd-in{max-width:460px;margin:0 auto;text-align:center}
 .mkd h2{font-size:21px;line-height:1.25;margin:0 0 8px;color:#ff7a1a}
 .mkd p{margin:0 0 10px;color:#f3ecff}
 .mkd .mkd-hint{font-size:12px;color:#cdbfe8;margin:0 0 12px}
 .mkd .mkd-qr{display:block;margin:6px auto 12px;padding:8px;background:#fff;border-radius:8px;width:230px;max-width:90%;height:auto}
-.mkd .mkd-acc{margin:0 0 4px;padding:10px;background:#290f4f;border:1px solid #3a1a66;border-radius:6px}
-.mkd .mkd-acc label{display:block;font-size:12px;color:#cdbfe8;margin-bottom:4px}
-.mkd .mkd-acc input{display:block;width:100%;padding:8px;margin:0 0 8px;border:1px solid #4a2a7a;border-radius:4px;background:#1f0b3d;color:#fff;font:700 20px/1.2 monospace;text-align:center;letter-spacing:1px}
-.mkd .mkd-btn{display:block;width:100%;padding:11px 8px;border:0;border-radius:6px;background:#cc580c;background:linear-gradient(#cc580c,#b44606);color:#fff;font:700 15px/1.2 inherit;font-family:inherit;text-align:center;cursor:pointer}
 .mkd a.mkd-x{display:block;margin:16px 0 0;padding:12px 8px;border-radius:6px;background:#3a1a66;border:1px solid #6a3aa0;color:#fff;font-weight:700;text-align:center;cursor:pointer}
 /* tablet: 3 o moi hang */
 @media (min-width:600px){
@@ -775,9 +778,9 @@ function due(n){return n>=2&&(n===2||(n-2)%5===0)&&n>S.s}
 function isDl(a){var h=a.getAttribute('href')||'';return /(^|\s)dlbtn(\s|$)/.test(a.className||'')||/\/v1\/(j|f)\/|\.(jar|jad|zip)([?#]|$)/i.test(h)}
 /* o so tai khoan + nut sao chep (dung chung cho popup va khoi Ung ho co dinh) */
 function accBox(){
- var acc=el('div','mkd-acc'),lb=el('label','','Số tài khoản (ngân hàng Timo)'),inp=el('input'),cp=el('button','mkd-btn','Sao chép số tài khoản');
+ var acc=el('div','mkd-acc'),bn=el('div','mkd-bn','NGÂN HÀNG TIMO'),lb=el('label','','Số tài khoản'),inp=el('input'),bw=el('div','mkd-bw'),cp=el('button','mkd-btn','Sao chép số tài khoản');
  inp.type='text';inp.value=STK;inp.readOnly=true;inp.onfocus=function(){try{inp.select()}catch(e){}};
- acc.appendChild(lb);acc.appendChild(inp);acc.appendChild(cp);
+ bw.appendChild(cp);acc.appendChild(bn);acc.appendChild(lb);acc.appendChild(inp);acc.appendChild(bw);
  function done(ok){cp.textContent=ok?'Đã sao chép':'Chạm giữ vào số để chép';try{inp.focus();inp.select()}catch(e){}}
  function legacy(){var ok=false;try{inp.focus();inp.select();if(inp.setSelectionRange)inp.setSelectionRange(0,STK.length);ok=!!(d.execCommand&&d.execCommand('copy'))}catch(e){}done(ok)}
  cp.type='button';
@@ -788,7 +791,7 @@ function accBox(){
 /* khoi Ung ho Monika co dinh (cot ben tren PC, duoi danh sach tren dien thoai), cung noi dung voi thong bao trong app */
 (function(){
  var dn=d.getElementById('dn');if(!dn)return;
- var h=el('h2','st','Ủng hộ Monika'),b=el('div','dnb'),q=el('a','dnq','Xem mã QR chuyển khoản'),qr=el('img','dnqr');
+ var h=el('h2','st','Ủng hộ Monika <3'),b=el('div','dnb'),q=el('a','dnq','Xem mã QR chuyển khoản'),qr=el('img','dnqr');
  b.appendChild(el('p','','Monika miễn phí và luôn cố giữ hệ thống ổn định. Đóng góp của bạn giúp Monika ngày càng tốt hơn <3'));
  b.appendChild(accBox().acc);
  qr.alt='Mã QR chuyển khoản VietQR';qr.width=230;qr.height=266;
@@ -802,9 +805,9 @@ function show(){
  in_.appendChild(el('h2','','Giữ Monika luôn miễn phí'));
  in_.appendChild(el('p','mkd-hint','Kéo xuống dưới cùng có nút Đóng thông báo'));
  in_.appendChild(el('p','','Monika cố gắng cung cấp ứng dụng miễn phí nhất có thể, nhưng chúng mình cũng phải duy trì hệ thống ổn định. Đóng góp của bạn sẽ giúp Monika ngày càng tốt hơn <3'));
- in_.appendChild(el('p','','Donate bằng cách dùng smartphone của bạn, quét mã QR sau, hoặc donate tới địa chỉ '+STK+', ngân hàng Timo'));
- qr.alt='Mã QR chuyển khoản VietQR';qr.width=270;qr.height=312;qr.onerror=function(){del(qr)};qr.src=QR;in_.appendChild(qr);
  in_.appendChild(acc);
+ in_.appendChild(el('p','','Donate bằng cách chuyển khoản tới tài khoản trên, hoặc dùng smartphone quét mã QR sau:'));
+ qr.alt='Mã QR chuyển khoản VietQR';qr.width=270;qr.height=312;qr.onerror=function(){del(qr)};qr.src=QR;in_.appendChild(qr);
  x.href='#';x.onclick=function(){del(box);return false};
  in_.appendChild(x);box.appendChild(in_);
  d.body.insertBefore(box,d.body.firstChild);
