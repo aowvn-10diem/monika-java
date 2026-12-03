@@ -70,6 +70,7 @@ jobs:
           node cloudflare/test/ext.test.mjs
           node cloudflare/test/shot.test.mjs
           node cloudflare/test/shot-pi.test.mjs
+          node cloudflare/test/thumb.test.mjs
           node cloudflare/test/store.test.mjs
           node cloudflare/test/r2guard.test.mjs
           node cloudflare/test/feedback.test.mjs

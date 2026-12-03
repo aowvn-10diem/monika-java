@@ -315,9 +315,12 @@ function resizeShot(u, w, h) {
   if (/\/[swh]\d+(-[a-z0-9-]*)?\/[^/]+$/i.test(u)) return u.replace(/\/[swh]\d+(-[a-z0-9-]*)?\/([^/]+)$/i, `/${spec}/$2`);
   return u + "=" + spec;
 }
-async function shot(env, id, w, h) {
+async function shot(env, id, w, h, noThumb = false) {
   const it = await env.DB.prepare("SELECT img FROM items WHERE n=?").bind(id).first();
   if (!it || !it.img) return text("not found", 404);
+  // Ảnh nguồn của mình (R2 /v1/pic, Pixeldrain /v1/pi) là ảnh gốc 176x208..240x320, 12-20 KB: nếu đã có bản thu nhỏ (R2 th/<tên>, khoảng 3 KB, do tools/make_thumbs.py sinh) thì phát bản đó.
+  const tn = thumbName(env, it.img);
+  if (tn && !noThumb) { const t = await thumbGet(env, tn); if (t) return t; }
   const pn = picName(env, it.img);
   if (pn) return await pic(env, pn, true);
   // Ảnh đã chuyển về Pixeldrain (/v1/pi/<ID>/<tên>) của chính API: gọi thẳng hàm phát ảnh. Worker tự fetch tên miền của chính nó sẽ treo ~20 giây rồi 502 (ô ảnh trống, trang tải chậm).
@@ -334,6 +337,81 @@ async function shot(env, id, w, h) {
     }
   }
   return text("upstream image error", 502);
+}
+
+// ---------- Ảnh thu nhỏ (thumbnail) cho lưới trong app ----------
+// Khóa R2: th/<tên>, tên = tên tệp cuối của URL ảnh (pic: "3873_1.jpg"; pi: "waptai-img-<hash>.jpg"). Sinh bằng tools/make_thumbs.py qua /v1/admin/th/*.
+const thumbName = (env, u) => {
+  const pn = picName(env, u);
+  if (pn) return pn;
+  const pi = /^https?:\/\/([^/]+)\/v1\/pi\/[A-Za-z0-9_-]{4,40}\/([A-Za-z0-9._-]{1,80})$/.exec(u || "");
+  return pi && pi[1].toLowerCase() === String(env.API_HOST || "").toLowerCase() ? pi[2] : "";
+};
+async function thumbGet(env, name) {
+  if (!env.R2) return null;
+  try {
+    if (!(await r2Allow(env, "read")).ok) return null;
+    await r2Note(env, "b");
+    const o = await env.R2.get("th/" + name);
+    if (!o) return null;
+    return new Response(o.body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=86400", "access-control-allow-origin": "*", "x-monika-th": "1" } });
+  } catch (_) { return null; }
+}
+// Cache biên cho /v1/sc: trúng cache thì không đụng D1/R2/Google/Pixeldrain. Bản không phải thumbnail chỉ giữ 1 giờ để thumbnail sinh sau được dùng sớm (ảnh pi gốc có max-age 1 năm).
+async function shotCached(env, ctx, id, w, h) {
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const key = new Request(`https://${env.API_HOST || "api"}/v1/sc/${id}-${w}x${h}.jpg?v=2`);
+  if (cache) { const hit = await cache.match(key); if (hit) return hit; }
+  const res = await shot(env, id, w, h);
+  if (cache && res.status === 200 && ctx && ctx.waitUntil) {
+    const keep = new Response(res.clone().body, res);
+    if (!res.headers.get("x-monika-th")) keep.headers.set("cache-control", "public, max-age=3600");
+    ctx.waitUntil(cache.put(key, keep).catch(() => {}));
+  }
+  return res;
+}
+// Quản trị thumbnail (Bearer THUMB_TOKEN hoặc UP_TOKEN): list = mục còn thiếu thumbnail, orig = ảnh gốc của mục, put = nhận thumbnail JPEG.
+async function thumbAdmin(env, req, u) {
+  const jr = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || req.headers.get("x-token") || "";
+  const same = (k) => { if (!k || t.length !== k.length) return false; let d = 0; for (let i = 0; i < k.length; i++) d |= k.charCodeAt(i) ^ t.charCodeAt(i); return d === 0; };
+  if (!(same(env.THUMB_TOKEN || "") || same(env.UP_TOKEN || ""))) return jr({ ok: false, error: "Sai token" }, 401);
+  if (!env.R2) return jr({ ok: false, error: "chưa có R2" }, 503);
+  const p = u.pathname;
+  let m;
+  if (p === "/v1/admin/th/list") {
+    const after = Math.max(parseInt(u.searchParams.get("after") || "0", 10) || 0, 0);
+    const lim = Math.min(Math.max(parseInt(u.searchParams.get("limit") || "100", 10) || 100, 1), 500);
+    const have = new Set();
+    let cursor;
+    for (let i = 0; i < 20; i++) {
+      await r2Note(env, "a");
+      const l = await env.R2.list({ prefix: "th/", limit: 1000, cursor });
+      for (const o of l.objects) have.add(o.key.slice(3));
+      if (!l.truncated) break;
+      cursor = l.cursor;
+    }
+    const rows = (await env.DB.prepare("SELECT n,img FROM items WHERE n>? AND (img LIKE '%/v1/pi/%' OR img LIKE '%/v1/pic/%') ORDER BY n LIMIT ?").bind(after, lim).all()).results;
+    const items = [];
+    for (const r of rows) { const nm = thumbName(env, r.img); if (nm && !have.has(nm)) items.push({ n: r.n, name: nm }); }
+    return jr({ ok: true, next: rows.length === lim ? rows[rows.length - 1].n : 0, have: have.size, items });
+  }
+  if ((m = /^\/v1\/admin\/th\/orig\/(\d+)$/.exec(p))) {
+    const r = await shot(env, parseInt(m[1], 10), 320, 320, true);
+    const out = new Response(r.body, r);
+    out.headers.set("cache-control", "no-store");
+    return out;
+  }
+  if ((m = /^\/v1\/admin\/th\/put\/([A-Za-z0-9._-]{1,80})$/.exec(p)) && req.method === "PUT") {
+    const b = new Uint8Array(await req.arrayBuffer());
+    if (b.length < 100 || b.length > 60000 || b[0] !== 0xff || b[1] !== 0xd8) return jr({ ok: false, error: "không phải JPEG 100 B..60 KB" }, 400);
+    const a = await r2Allow(env, "write", b.length);
+    if (!a.ok) return jr({ ok: false, error: a.reason }, 503);
+    await r2Note(env, "a");
+    await env.R2.put("th/" + m[1], b, { httpMetadata: { contentType: "image/jpeg" } });
+    return jr({ ok: true, name: m[1], bytes: b.length });
+  }
+  return jr({ ok: false, error: "not found" }, 404);
 }
 
 // Link tải thẳng /v1/f/<tên>-<hash10>.jar: đếm vào mục (ưu tiên bài thật, không phải mục up-) dùng file đó.
@@ -518,7 +596,7 @@ export default {
         return await list(env, "i.norm LIKE ?", ["%" + key + "%"], Math.min(parseInt(m[2], 10), 4000), "i.updated DESC", ITEM_TYPES);
       }
       if ((m = /^\/v1\/b\/(\d+)-(\d+)\.png$/.exec(p))) return await banner(env, parseInt(m[1], 10), Math.min(Math.max(parseInt(m[2], 10), 60), 1000));
-      if ((m = /^\/v1\/sc\/(\d+)-(\d+)x(\d+)\.jpg$/.exec(p))) return await shot(env, parseInt(m[1], 10), Math.min(Math.max(parseInt(m[2], 10), 40), 320), Math.min(Math.max(parseInt(m[3], 10), 30), 320));
+      if ((m = /^\/v1\/sc\/(\d+)-(\d+)x(\d+)\.jpg$/.exec(p))) return await shotCached(env, ctx, parseInt(m[1], 10), Math.min(Math.max(parseInt(m[2], 10), 40), 320), Math.min(Math.max(parseInt(m[3], 10), 30), 320));
       if ((m = /^\/v1\/pic\/([A-Za-z0-9_-]{1,60}\.jpg)$/.exec(p))) return await pic(env, m[1]);
       if ((m = /^\/v1\/j\/(\d+)\.(jad|jar)$/.exec(p))) return await download(env, ctx, req, parseInt(m[1], 10), m[2]);
       if ((m = /^\/v1\/p\/([A-Za-z0-9]{6,12})\/([^/]{1,120}\.(?:jar|sis|sisx|nth|mp3))$/.exec(p))) {
@@ -544,6 +622,7 @@ export default {
       if (p === "/v1/admin/feedback") return await fbAdmin(env, req, u);
       if (p === "/up") return new Response(UP_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       if (p === "/v1/up" && req.method === "POST") return await handleUpload(env, ctx, req, u);
+      if (p.startsWith("/v1/admin/th/")) return await thumbAdmin(env, req, u);
       if (p.startsWith("/v1/admin/")) return await admin(env, req, u);
       if ((m = /^\/v1\/f\/([^/]+)$/.exec(p))) {
         const fname = decodeURIComponent(m[1]);
