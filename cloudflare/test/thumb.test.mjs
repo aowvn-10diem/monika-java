@@ -8,7 +8,7 @@ const store = new Map([["th/waptai-img-aaaaaaaaaaaa.jpg", jpg(300)]]);
 const ITEMS = [{ n: 1, img: "http://api.test/v1/pi/Z8ZQ1NbL/waptai-img-aaaaaaaaaaaa.jpg" }, { n: 2, img: "http://api.test/v1/pi/Z8ZQ1NbL/waptai-img-bbbbbbbbbbbb.jpg" }, { n: 3, img: "https://api.test/v1/pic/3873_1.jpg" }];
 const stmt = (sql) => ({ sql, args: [], bind(...a) { this.args = a; return this; },
   async first() { if (sql.includes("SELECT img FROM items")) return ITEMS.find((x) => x.n === this.args[0]) || null; return null; },
-  async all() { return { results: sql.includes("FROM items WHERE n>?") ? ITEMS.filter((x) => x.n > this.args[0]).slice(0, this.args[1]) : [] }; }, async run() {} });
+  async all() { if (sql.includes("SELECT img FROM items")) { const r = await this.first(); return { results: r ? [r] : [] }; } return { results: sql.includes("FROM items WHERE n>?") ? ITEMS.filter((x) => x.n > this.args[0]).slice(0, this.args[1]) : [] }; }, async run() {} });
 const env = { API_HOST: "api.test", PD_KEY: "k", UP_TOKEN: "up-secret", THUMB_TOKEN: "th-secret", DB: { prepare: (s) => stmt(s), batch: async () => {} },
   R2: { async get(k) { const v = store.get(k); return v ? { body: v } : null; }, async put(k, b) { store.set(k, new Uint8Array(b)); },
         async list({ prefix }) { return { objects: [...store.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })), truncated: false }; } } };

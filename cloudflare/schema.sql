@@ -61,6 +61,9 @@ CREATE INDEX IF NOT EXISTS items_pub ON items(published DESC);
 CREATE INDEX IF NOT EXISTS items_dl ON items(dl DESC);
 CREATE INDEX IF NOT EXISTS items_score ON items(score) WHERE score > 0;
 CREATE INDEX IF NOT EXISTS items_pin ON items(updated DESC) WHERE (flags & 8) <> 0;
+-- Giảm hàng đọc D1 (migration 008): tra bài theo URL (stats.json, banner) và việc bù icon còn dở
+CREATE INDEX IF NOT EXISTS items_url ON items(url);
+CREATE INDEX IF NOT EXISTS items_icon_todo ON items(n) WHERE file_h IS NULL AND jar <> '' AND icon_state IS NULL AND type IN ('game','app');
 
 -- Pixeldrain: ID tệp -> bài (migration 006), để /v1/p đếm lượt tải vào đúng mục
 CREATE TABLE IF NOT EXISTS pd_links (pd TEXT PRIMARY KEY, src TEXT NOT NULL) WITHOUT ROWID;

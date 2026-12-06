@@ -7,7 +7,7 @@ const stmt = (sql) => ({
   sql, args: [],
   bind(...a) { this.args = a; return this; },
   async first() { return sql.includes("SELECT img FROM items") ? { img: "https://blogger.googleusercontent.com/img/b/R29v/AVvX/s1600/shot.png" } : sql.includes("COUNT(*)") ? { c: 0 } : null; },
-  async all() { return { results: [] }; },
+  async all() { if (sql.includes("SELECT img FROM items") || sql.includes("COUNT(*)")) { const r = await this.first(); return { results: r ? [r] : [] }; } return { results: [] }; }, // meterDb chạy first() bằng all()
   async run() { calls.push(this); },
 });
 const batches = [];
