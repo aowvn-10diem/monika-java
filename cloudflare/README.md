@@ -57,3 +57,11 @@ Hạn mức free chính thức (docs Cloudflare R2 pricing, kiểm 2026-11-24): 
 - **Đồng bộ Blogger chỉ ghi phần đổi (2026-12-03)**: trước đó mỗi lượt quét ghi lại toàn bộ mục + `pd_links` (~90k hàng/ngày, 91% hạn mức D1). Nay `INSERT ... ON CONFLICT DO UPDATE ... WHERE <có cột đổi>` (không đổi thì 0 hàng ghi); cột `sweep` không còn dùng để quét xóa, thay bằng danh sách src từng trang `meta seen:<cursor>` (chỉ ghi khi đổi), cuối lượt quét ĐỦ trang mới xóa mục không còn trong feed (chặn xóa quá 20% một lần, ghi `meta sync_warn`). Thử: `node cloudflare/test/syncwrite.test.mjs`.
 - Mọi lần đổi trạng thái/bậc ghi vào `meta r2:log` (20 dòng cuối), xem ở `GET /v1/admin/r2` (cần UP_TOKEN) hoặc trang `/up`. `ALERT_URL` (webhook) chỉ là tùy chọn.
 - Công tắc tay (cần UP_TOKEN): `POST /v1/admin/r2?lock=1|0|auto`, chỉnh `ext_bytes=N`, `ext_a=N`, `sync=1`.
+
+## Giảm hàng ĐỌC D1 (hạn mức free 5 triệu hàng đọc/ngày, reset 00:00 UTC)
+
+Đo 2026-12-06 (GraphQL `d1QueriesAdaptiveGroups`): ~5-7 triệu hàng đọc/ngày từ 2026-12-03 (lượt gọi Worker tăng từ ~5k lên 20-60k/ngày). Nguyên nhân: bảng `items` ~1.500 hàng không có chỉ mục cho `url`, và Worker không cache kết quả nên mọi lượt gọi đều quét bảng.
+- Migration `008-read-indexes.sql` (**đã chạy trên D1 thật**, chạy lại an toàn): `items_url` (stats.json tra `url IN (...)`, banner tra `url=?`) và `items_icon_todo` (chỉ mục riêng cho việc bù icon, rỗng khi hết việc; `backfillIcons` dùng `INDEXED BY`, thiếu chỉ mục thì rơi về truy vấn thường).
+- `worker.js edge()`: cache biên (Cache API, domain tùy chỉnh) cho home*.bin, l/l2, list.json, stats.json, cats/menu/icons/banners, tìm kiếm, icon. Trúng cache = 0 lượt D1. TTL gốc 300 s (menu 600 s, icon 3600 s), nhân 3/6/12 theo bậc tiết kiệm D1. Khóa chuẩn hóa (tham số lạ không tạo khóa mới).
+- `r2guard.js`: đo cả `meta.rows_read` (`r2r:<ngày>`, hạn mức `D1_READ_LIMIT`, mặc định 5 triệu); bậc tiết kiệm lấy mức cao hơn của hàng ghi và hàng đọc (60/80/90%). Hiện trong `GET /v1/admin/r2` mục `d1ReadsToday`. Thử: `node cloudflare/test/readcache.test.mjs`.
+- Độ trễ: bài mới/xếp hạng hiện trên app chậm thêm tối đa ~5 phút so với trước (cache), ở bậc tiết kiệm cao thì lâu hơn.

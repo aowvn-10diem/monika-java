@@ -167,7 +167,11 @@ export async function ingestExternal(env, it, origin) {
 
 // Mỗi lần cron: 1 mục chưa có icon (tránh quá giới hạn CPU). Đánh dấu 3 trước, nếu bị cắt giữa chừng thì không thử lại mãi.
 export async function backfillIcons(env) {
-  const it = await env.DB.prepare("SELECT n,jar,title FROM items WHERE file_h IS NULL AND jar<>'' AND icon_state IS NULL AND type IN ('game','app') ORDER BY n LIMIT 1").first();
+  // Chỉ mục riêng items_icon_todo (migration 008) chỉ chứa mục còn chờ icon: không còn gì để làm thì đọc 0 hàng (trước đây quét cả bảng mỗi 5 phút). Thiếu chỉ mục thì dùng truy vấn thường.
+  const todo = "SELECT n,jar,title FROM items %s WHERE file_h IS NULL AND jar<>'' AND icon_state IS NULL AND type IN ('game','app') ORDER BY n LIMIT 1";
+  let it;
+  try { it = await env.DB.prepare(todo.replace("%s", "INDEXED BY items_icon_todo")).first(); }
+  catch (_) { it = await env.DB.prepare(todo.replace("%s ", "")).first(); }
   if (!it) return { none: true };
   await env.DB.prepare("UPDATE items SET icon_state=3 WHERE n=?").bind(it.n).run();
   try { await ingestExternal(env, it, `http://${hostOf(env)}`); return { ok: it.n }; }

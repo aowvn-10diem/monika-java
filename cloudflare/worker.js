@@ -6,7 +6,7 @@ import { UP_PAGE, handleUpload, fileDownload, fileJad, itemFile, iconOfItem, ico
 import { serveFile } from "./store.js";
 import { resolveCat, typeFromLabels, isTypeLabel, ITEM_TYPES, parseTags, parsePlat, parseRes, guessTags, parseKey, orderFor, fetchRows, jsonItem, countDownload, tooFast, hotlinked, recompute, statsJson, catsJson, menuJson, resBits } from "./rank.js";
 import { pagerJson } from "./pager.js";
-import { r2Allow, r2Note, r2Tick, r2Flush, r2Hit, withGuard, tierEvery, ecoOn, PLACEHOLDER_JPG } from "./r2guard.js";
+import { r2Allow, r2Note, r2Tick, r2Flush, r2Hit, r2Status, withGuard, tierEvery, ecoOn, cacheMult, PLACEHOLDER_JPG } from "./r2guard.js";
 import { submit as fbSubmit, formPage as fbForm, challengeBin as fbChallenge, adminList as fbAdmin, flush as fbFlush } from "./feedback.js";
 
 const PAGE = 15;
@@ -603,6 +603,25 @@ async function bannersJson(env, slot) {
   return new Response(JSON.stringify(out), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", "access-control-allow-origin": "*" } });
 }
 
+// Cache biên cho các endpoint đọc D1 (menu, danh sách, thống kê, icon...). Worker tự trả lời nên Cloudflare KHÔNG tự cache theo cache-control: không có đoạn này mọi lượt gọi đều quét bảng items (~1.500 hàng/lượt, D1 free chỉ 5 triệu hàng đọc/ngày).
+// Trúng cache = 0 lượt D1. TTL nhân theo bậc tiết kiệm (r2guard.cacheMult): D1 càng gần hạn mức thì cache càng lâu. Chỉ cache GET trả 200; khóa cache do nơi gọi chuẩn hóa (không để query lạ tạo khóa mới).
+async function edge(env, ctx, req, tag, ttl, make) {
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  if (!cache || req.method !== "GET") return await make();
+  const key = new Request(`https://${env.API_HOST || "api"}/__ec/${tag}`);
+  try { const hit = await cache.match(key); if (hit) return hit; } catch (_) {}
+  const res = await make();
+  if (res.status === 200 && ctx && ctx.waitUntil) {
+    let mult = 1;
+    try { mult = cacheMult(await r2Status(env)); } catch (_) {}
+    const keep = new Response(res.clone().body, res);
+    keep.headers.set("cache-control", `public, max-age=${Math.round(ttl * mult)}`);
+    ctx.waitUntil(cache.put(key, keep).catch(() => {}));
+  }
+  return res;
+}
+const TTL = { list: 300, home: 300, stats: 300, menu: 600, banner: 300, icon: 3600 };
+
 export default {
   async fetch(req, env, ctx) {
     env = withGuard(env); // đo hàng D1 đã ghi và lượt gọi Worker trong ngày (r2guard.js)
@@ -612,25 +631,34 @@ export default {
       const p = u.pathname;
       let m;
       if (p === "/" || p === "/v1") return text("Monika API v1\n");
-      if (p === "/v1/home.bin") return await home(env);
-      if (p === "/v1/home2.bin") return await home2(env, false);
-      if (p === "/v1/home3.bin") return await home2(env, true);
+      if (p === "/v1/home.bin") return await edge(env, ctx, req, "home", TTL.home, () => home(env));
+      if (p === "/v1/home2.bin") return await edge(env, ctx, req, "home2", TTL.home, () => home2(env, false));
+      if (p === "/v1/home3.bin") return await edge(env, ctx, req, "home3", TTL.home, () => home2(env, true));
       if ((m = /^\/v1\/(l|l2)\/([a-z0-9.]+)\/(\d+)\.bin$/.exec(p))) {
         const page = Math.min(parseInt(m[3], 10), 4000), q = parseKey(m[2]);
         if (!q) return text("bad key", 404);
-        return await (m[1] === "l2" ? list2 : list)(env, q.where, q.binds, q.where.startsWith("i.n=?") ? 0 : page, await orderFor(env, q.sort, q.screen), q.types);
+        const pg = q.where.startsWith("i.n=?") ? 0 : page;
+        return await edge(env, ctx, req, `${m[1]}/${m[2]}/${pg}`, TTL.list, async () => (m[1] === "l2" ? list2 : list)(env, q.where, q.binds, pg, await orderFor(env, q.sort, q.screen), q.types));
       }
-      if (p === "/v1/list.json") return await listJson(env, u.searchParams.get("key") || "new", Math.min(Math.max(parseInt(u.searchParams.get("page") || "0", 10) || 0, 0), 4000));
-      if (p === "/v1/stats.json") return jsonResp(await statsJson(env, u.searchParams.get("ids"), u.searchParams.get("paths")));
-      if (p === "/v1/cats.json") return jsonResp(await catsJson(env), 200, 300);
-      if (p === "/v1/menu.json") return jsonResp(await menuJson(env), 200, 300);
+      if (p === "/v1/list.json") {
+        const lk = String(u.searchParams.get("key") || "new").toLowerCase().slice(0, 80), lp = Math.min(Math.max(parseInt(u.searchParams.get("page") || "0", 10) || 0, 0), 4000);
+        return await edge(env, ctx, req, `lj/${encodeURIComponent(lk)}/${lp}`, TTL.list, () => listJson(env, lk, lp));
+      }
+      if (p === "/v1/stats.json") {
+        const si = String(u.searchParams.get("ids") || "").slice(0, 400), sp = String(u.searchParams.get("paths") || "").slice(0, 4000);
+        if (!si && !sp) return jsonResp({});
+        return await edge(env, ctx, req, `st/${encodeURIComponent(si)}/${encodeURIComponent(sp)}`, TTL.stats, async () => jsonResp(await statsJson(env, si, sp)));
+      }
+      if (p === "/v1/cats.json") return await edge(env, ctx, req, "cats", TTL.menu, async () => jsonResp(await catsJson(env), 200, 300));
+      if (p === "/v1/menu.json") return await edge(env, ctx, req, "menu", TTL.menu, async () => jsonResp(await menuJson(env), 200, 300));
       if (p === "/v1/pager.json") return await pagerJson(env, u, ctx);
       if ((m = /^\/v1\/s\/([^/]*)\/(\d+)\.bin$/.exec(p))) {
         let key = "";
         try { key = norm(decodeURIComponent(m[1].replace(/\+/g, " "))).replace(/[%_\\]/g, "").trim().slice(0, 40); } catch (_) {}
         if (!key) return await list(env, "0=1", [], 0, "i.n");
         if (await tooFast(env, req, "RL_SEARCH")) return tooMany();
-        return await list(env, "i.norm LIKE ?", ["%" + key + "%"], Math.min(parseInt(m[2], 10), 4000), "i.updated DESC", ITEM_TYPES);
+        const sg = Math.min(parseInt(m[2], 10), 4000);
+        return await edge(env, ctx, req, `s/${encodeURIComponent(key)}/${sg}`, TTL.list, () => list(env, "i.norm LIKE ?", ["%" + key + "%"], sg, "i.updated DESC", ITEM_TYPES));
       }
       if ((m = /^\/v1\/b\/(\d+)-(\d+)\.png$/.exec(p))) return await banner(env, parseInt(m[1], 10), Math.min(Math.max(parseInt(m[2], 10), 60), 1000));
       if ((m = /^\/v1\/sc\/(\d+)-(\d+)x(\d+)\.jpg$/.exec(p))) return await shotCached(env, ctx, parseInt(m[1], 10), Math.min(Math.max(parseInt(m[2], 10), 40), 320), Math.min(Math.max(parseInt(m[3], 10), 30), 320));
@@ -668,10 +696,10 @@ export default {
         if (!(await ecoOn(env))) ctx.waitUntil(countFile(env, req, fname));
         return await fileDownload(env, req, fname);
       }
-      if ((m = /^\/v1\/ic\/(\d+)-(32|64)\.png$/.exec(p))) return await iconOfItem(env, parseInt(m[1], 10), parseInt(m[2], 10));
-      if ((m = /^\/v1\/fi\/([0-9a-f]{10})-(32|64)\.png$/.exec(p))) return await iconOfFile(env, m[1], parseInt(m[2], 10));
-      if (p === "/v1/icons.json") return await iconsJson(env);
-      if (p === "/v1/banners.json") return await bannersJson(env, (u.searchParams.get("slot") || "").toLowerCase());
+      if ((m = /^\/v1\/ic\/(\d+)-(32|64)\.png$/.exec(p))) return await edge(env, ctx, req, `ic/${m[1]}-${m[2]}`, TTL.icon, () => iconOfItem(env, parseInt(m[1], 10), parseInt(m[2], 10)));
+      if ((m = /^\/v1\/fi\/([0-9a-f]{10})-(32|64)\.png$/.exec(p))) return await edge(env, ctx, req, `fi/${m[1]}-${m[2]}`, TTL.icon, () => iconOfFile(env, m[1], parseInt(m[2], 10)));
+      if (p === "/v1/icons.json") return await edge(env, ctx, req, "icons", TTL.menu, () => iconsJson(env));
+      if (p === "/v1/banners.json") { const bs = (u.searchParams.get("slot") || "").toLowerCase().slice(0, 20); return await edge(env, ctx, req, `bn/${encodeURIComponent(bs)}`, TTL.banner, () => bannersJson(env, bs)); }
       if (p === "/v1/sync" && env.SYNC_TOKEN && u.searchParams.get("t") === env.SYNC_TOKEN) {
         return text(JSON.stringify(await syncStep(env)));
       }
