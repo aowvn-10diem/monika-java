@@ -181,6 +181,7 @@ pre.mk-meta{display:none}
 .ft{background:#140729;margin-top:12px;padding:12px;text-align:center;color:#cdbfe8;font-size:12px}
 .ft a{text-decoration:underline}
 .fbk{margin:14px 0 4px;font-size:13px}.fbk a{color:#cdbfe8;text-decoration:underline}
+.ft a.rbtn{display:inline-block;margin:2px 0 10px;padding:8px 16px;background:#cc580c;background:linear-gradient(#cc580c,#b44606);color:#fff;font-weight:700;font-size:14px;text-decoration:none;border-radius:6px}
 .ft .widget{margin:0}
 .ft .widget li{text-align:center;background:none;border:0;justify-content:center;padding:2px}
 /* thong bao ung ho (hien sau khi tai 2 game): man nho la khoi dat o dau trang, PC la lop phu giua man hinh */
@@ -332,7 +333,7 @@ pre.mk-meta{display:none}
 <span class='dt' expr:data-t='data:post.timestampValue'></span>
 </div>
 <div class='pb'><data:post.body/></div>
-<p class='fbk'><a rel='nofollow' expr:href='"http://api.justmonika.top/fb?p=" + data:post.id'>Báo lỗi / góp ý về bài này</a></p>
+<p class='fbk'><a class='fbl' rel='nofollow' expr:href='"http://api.justmonika.top/fb?k=bug&amp;p=" + data:post.id'>Báo lỗi / góp ý về bài này</a></p>
 <div class='bn bn-item' data-slot='item'></div>
 </article>
 <b:elseif cond='data:blog.pageType == "static_page"'/>
@@ -398,6 +399,7 @@ pre.mk-meta{display:none}
 <div class='wrap'>
 <div class='bn bn-foot' data-slot='foot'></div>
 <b:section class='adslot' id='ad-foot' maxwidgets='1' showaddelement='yes'/>
+<p><a class='rbtn fbl' rel='nofollow' href='http://api.justmonika.top/fb?k=bug'>Báo lỗi (tự gửi kèm thông tin máy)</a></p>
 <p>© Monika by AOW.VN · Kho ứng dụng và game Java cho điện thoại · <a rel='nofollow' href='http://api.justmonika.top/fb'>Góp ý / báo lỗi</a></p>
 <b:section class='foot-sec' id='footer' showaddelement='no'>
 <b:widget id='Attribution1' locked='false' title='' type='Attribution' version='1'>
@@ -825,6 +827,9 @@ function onClick(e){
 if(d.addEventListener)d.addEventListener('click',onClick,false);else if(d.attachEvent)d.attachEvent('onclick',onClick);
 })();
 })();
+/* nut Bao loi: gui kem trang dang xem (u). Khong co JavaScript thi van vao form, chi thieu truong nay. */
+(function(){try{var a=document.getElementsByTagName('a'),u=encodeURIComponent((location.pathname+location.search).slice(0,90));
+for(var i=0;i<a.length;i++)if((' '+a[i].className+' ').indexOf(' fbl ')>-1)a[i].href+=(a[i].href.indexOf('?')>-1?'&':'?')+'u='+u}catch(e){}})();
 //]]>
 </script>
 </body>
