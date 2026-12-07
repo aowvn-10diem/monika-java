@@ -5,7 +5,7 @@ import java.io.DataInputStream;
 import java.io.IOException;
 
 /**
- * Góp ý / báo lỗi game gửi về máy chủ Monika (máy chủ gom lại, gửi email cho ban quản trị).
+ * Báo lỗi / góp ý (chung hoặc theo game) gửi về máy chủ Monika (máy chủ gom lại, gửi email cho ban quản trị).
  * Chống spam: câu hỏi phép tính ngắn (GET /v1/fb/c.bin) kèm token ký sẵn, trả lời gửi cùng nội dung (POST /v1/fb).
  * Gọi trên luồng riêng.
  */
@@ -28,13 +28,14 @@ final class Feedback {
     }
 
     /** Gửi góp ý. Trả "ok" nếu máy chủ nhận, ngược lại mã lỗi của máy chủ (bad_captcha, expired, too_fast, short, slow, full) hoặc E12/E20 nếu mạng lỗi. */
-    static String send(String base, String suffix, String ua, int kind, int item, String dev, String msg,
-                       String contact, String token, String answer) {
+    static String send(String base, String suffix, String ua, int kind, int item, String dev, String detail,
+                       String msg, String contact, String token, String answer) {
         StringBuffer sb = new StringBuffer();
         sb.append("o=t&s=app&k=").append(KINDS[kind < 0 || kind >= KINDS.length ? 2 : kind]);
         sb.append("&g=").append(item > 0 ? item : 0);
         sb.append("&v=").append(MonikaMidlet.VERSION);
         sb.append("&d=").append(enc(dev == null ? "" : dev));
+        sb.append("&x=").append(enc(detail == null ? "" : detail));
         sb.append("&q=").append(enc(token));
         sb.append("&a=").append(enc(answer));
         sb.append("&m=").append(enc(msg));
@@ -68,7 +69,7 @@ final class Feedback {
     /** Thông báo cho người dùng theo mã lỗi. */
     static String describe(String code) {
         if ("ok".equals(code)) {
-            return "Đã gửi, cảm ơn bạn đã góp ý!";
+            return "Đã gửi, cảm ơn bạn đã báo lỗi / góp ý!";
         }
         if ("bad_captcha".equals(code)) {
             return "Đáp án phép tính chưa đúng. Nhập lại.";
@@ -84,6 +85,12 @@ final class Feedback {
         }
         if ("slow".equals(code)) {
             return "Bạn gửi nhiều quá, thử lại sau ít phút.";
+        }
+        if ("wait".equals(code)) {
+            return "Bạn vừa gửi xong, đợi khoảng một phút rồi gửi tiếp.";
+        }
+        if ("junk".equals(code)) {
+            return "Nội dung chưa rõ nghĩa, hãy mô tả cụ thể hơn.";
         }
         if ("full".equals(code)) {
             return "Hôm nay nhận quá nhiều góp ý, mời bạn thử lại ngày mai.";

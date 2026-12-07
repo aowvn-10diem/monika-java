@@ -23,13 +23,13 @@ const fresh = (extra = {}) => {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(join(here, "../schema.sql"), "utf8"));
   _resetReady();
-  return { db, env: { DB: d1(db), UP_TOKEN: "tok", API_HOST: "api.test", BLOG_URL: "http://m.test", FB_TO: "to@x.vn", FB_FROM: "gopy@x.vn", ...extra } };
+  return { db, env: { DB: d1(db), UP_TOKEN: "tok", API_HOST: "api.test", BLOG_URL: "http://m.test", FB_TO: "to@x.vn", FB_FROM: "gopy@x.vn", FB_COOLDOWN: "0", ...extra } };
 };
 const solve = (q) => { const m = /^(\d+) ([-+x]) (\d+) = \?$/.exec(q); const a = +m[1], b = +m[3]; return m[2] === "+" ? a + b : m[2] === "-" ? a - b : a * b; };
 const NOW = Date.now() + 10000; // token vừa phát: 10 giây trước theo đồng hồ `now`
 const body = (o) => new URLSearchParams(o).toString();
-async function post(env, fields, { ip = "1.2.3.4", ua = "Monika/0.7.0 (NokiaE72; 320x240)", xff, now = NOW, solveIt = true, ans } = {}) {
-  const c = await newChallenge(env);
+async function post(env, fields, { ip = "1.2.3.4", ua = "Monika/0.7.0 (NokiaE72; 320x240)", xff, now = NOW, solveIt = true, ans, issued } = {}) {
+  const c = await newChallenge(env, issued);
   const f = { m: "Game này bị treo ở màn 3", k: "bug", g: "5", s: "app", o: "t", q: c.t, a: String(ans != null ? ans : solve(c.q)), ...fields };
   if (!solveIt) f.a = "999";
   const h = { "cf-connecting-ip": ip, "user-agent": ua };
@@ -71,7 +71,7 @@ const count = (db, t = "feedback") => { try { return db.prepare(`SELECT COUNT(*)
   assert.equal((await post(env, { m: "ổn rồi nhé", w: "http://spam" })).text, "ok");
   assert.equal((await post(env, { m: "xem http://a.com và http://b.com đi" })).text, "ok");
   assert.equal(count(db), 0, "honeypot và spam liên kết bị bỏ im lặng");
-  assert.equal((await post(env, { m: "x".repeat(900) + "\u0000\u0007" })).text, "ok");
+  assert.equal((await post(env, { m: "xin chào ".repeat(90) + "\u0000\u0007" })).text, "ok");
   assert.equal(db.prepare("SELECT length(msg) l FROM feedback").get().l, 400);
   assert.equal((await post(env, { m: "Một liên kết http://a.com thôi" })).text, "ok");
   assert.equal(count(db), 2);
@@ -158,7 +158,48 @@ const count = (db, t = "feedback") => { try { return db.prepare(`SELECT COUNT(*)
   assert.equal(a1.status, 401);
   const a2 = await (await w.fetch(new Request("http://api.test/v1/admin/feedback", { headers: { authorization: "Bearer tok" } }), bad.env, { waitUntil() {} })).json();
   assert.equal(a2.pending, 1); assert.match(a2.lastError, /E_SENDER/); assert.equal(a2.items.length, 1); assert.ok(!("ipk" in a2.items[0]));
-  assert.match(buildDigest([{ id: 1, t: NOW, kind: "bug", item: 0, src: "web", msg: "m" }], "http://b"), /#1 · Báo lỗi game/);
+  assert.match(buildDigest([{ id: 1, t: NOW, kind: "bug", item: 0, src: "web", msg: "m" }], "http://b"), /#1 · Báo lỗi/);
   console.log("ok email tổng hợp, lùi khi lỗi, quản trị");
+}
+// 7. tự nhận diện máy: app gửi x, web bổ sung từ tiêu đề Opera Mini; trang đang xem; cột dev không quá dài
+{
+  const { db, env } = fresh();
+  const long = "pf:Nokia E72;cfg:CLDC-1.1;prof:MIDP-2.0;scr:320x240;mem:900K;" + "z".repeat(400);
+  assert.equal((await post(env, { d: "ABCD2345", x: long, u: "/p/x.html" })).text, "ok");
+  let dev = db.prepare("SELECT dev FROM feedback").get().dev;
+  assert.match(dev, /^ABCD2345 \| pf:Nokia E72;cfg:CLDC-1\.1/); assert.match(dev, /trang:\/p\/x\.html$/); assert.ok(dev.length <= 300);
+  const c = await newChallenge(env);
+  const r = await submit(env, new Request("http://api.test/v1/fb", { method: "POST", body: body({ m: "Trang này hiện lỗi chữ", s: "web", q: c.t, a: String(solve(c.q)), x: "scr:240x320 dpr:1" }), headers: { "cf-connecting-ip": "9.9.9.9", "user-agent": "Opera/9.80 (J2ME/MIDP; Opera Mini/4.4)", "x-operamini-phone": "Nokia # E72", "x-operamini-phone-ua": "Mozilla/5.0 (SymbianOS/9.3; NokiaE72)", "accept-language": "vi-VN,vi;q=0.9" } }), NOW);
+  assert.equal(r.status, 200);
+  dev = db.prepare("SELECT dev FROM feedback WHERE src='web'").get().dev;
+  assert.match(dev, /scr:240x320/); assert.match(dev, /OM:Nokia # E72/); assert.match(dev, /UA:Mozilla\/5\.0 \(SymbianOS/); assert.match(dev, /lang:vi-VN/);
+  // form web: chọn sẵn Báo lỗi, có ô x, hiển thị UA
+  const page = await (await w.fetch(new Request("http://api.test/fb?k=bug&u=/p/a.html", { headers: { "user-agent": "TestUA/1" } }), env, { waitUntil() {} })).text();
+  assert.match(page, /<option value="bug" selected>/); assert.match(page, /name="x" id="mx"/); assert.match(page, /name="u" value="\/p\/a\.html"/); assert.match(page, /TestUA\/1/);
+  const idea = await (await w.fetch(new Request("http://api.test/fb?k=idea"), env, { waitUntil() {} })).text();
+  assert.match(idea, /<option value="idea" selected>/);
+  console.log("ok nhận diện máy");
+}
+// 8. cooldown giữa hai tin cùng máy, nội dung vô nghĩa, dọn hàng đếm chỉ ở tin đầu ngày; lỗi không ghi D1
+{
+  const { db, env } = fresh({ FB_COOLDOWN: "60000" });
+  assert.equal((await post(env, { m: "Tin thứ nhất rất rõ ràng" })).text, "ok");
+  const before = count(db);
+  assert.equal((await post(env, { m: "Tin thứ hai ngay sau đó" })).text, "err:wait");
+  assert.equal((await post(env, { m: "Tin thứ hai ngay sau đó" }, { ip: "8.8.8.8" })).text, "ok", "máy khác không bị chặn");
+  assert.equal((await post(env, { m: "Tin thứ ba sau hai phút" }, { now: NOW + 120000 })).text, "ok");
+  assert.equal(count(db), before + 2);
+  const n = count(db);
+  assert.equal((await post(env, { m: "aaaaaa" }, { ip: "7.7.7.7" })).text, "err:junk");
+  assert.equal((await post(env, { m: "......  ..." }, { ip: "7.7.7.7" })).text, "err:junk");
+  assert.equal(count(db), n, "tin vô nghĩa không ghi D1");
+  // dọn hàng đếm cũ: hàng 5 ngày trước bị xóa ở tin đầu tiên của ngày mới, không bị xóa ở các tin sau trong ngày
+  db.prepare("INSERT INTO fb_rl(k,n,t) VALUES('old1',1,?)").run(NOW - 5 * 86400000);
+  assert.equal((await post(env, { m: "Tin của ngày mới tinh" }, { ip: "6.6.6.6", now: NOW + 2 * 86400000, issued: NOW + 2 * 86400000 - 10000 })).text, "ok");
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM fb_rl WHERE k='old1'").get().c, 0);
+  db.prepare("INSERT INTO fb_rl(k,n,t) VALUES('old2',1,?)").run(NOW - 5 * 86400000);
+  assert.equal((await post(env, { m: "Tin thứ hai của ngày mới" }, { ip: "5.5.5.5", now: NOW + 2 * 86400000 + 5000, issued: NOW + 2 * 86400000 - 5000 })).text, "ok");
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM fb_rl WHERE k='old2'").get().c, 1, "chỉ dọn ở tin đầu tiên của ngày");
+  console.log("ok cooldown, vô nghĩa, dọn đếm");
 }
 console.log("feedback.test: tất cả đạt");
