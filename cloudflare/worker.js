@@ -683,7 +683,7 @@ export default {
       if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type,x-token,x-filename", "access-control-allow-methods": "GET,POST,OPTIONS" } });
       if (p === "/v1/fb/c.bin") return await fbChallenge(env);
       if (p === "/v1/fb" && req.method === "POST") return await fbSubmit(env, req);
-      if ((p === "/fb" || p === "/fb/") && (req.method === "GET" || req.method === "HEAD")) return await fbForm(env, u.searchParams.get("g"), u.searchParams.get("p"));
+      if ((p === "/fb" || p === "/fb/") && (req.method === "GET" || req.method === "HEAD")) return await fbForm(env, u.searchParams.get("g"), u.searchParams.get("p"), u.searchParams.get("k"), u.searchParams.get("u"), req);
       if (p === "/v1/admin/feedback") return await fbAdmin(env, req, u);
       if (p === "/up") return new Response(UP_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       if (p === "/v1/up" && req.method === "POST") return await handleUpload(env, ctx, req, u);

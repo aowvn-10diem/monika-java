@@ -27,7 +27,7 @@ import javax.microedition.midlet.MIDletStateChangeException;
  *   Monika-Fullscreen 0 = chế độ thường (giữ thanh trạng thái); mặc định toàn màn hình, tự vẽ phím mềm
  */
 public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.Callback {
-    static final String VERSION = "0.7.3";
+    static final String VERSION = "0.7.4";
 
     private static final int LIST_APPS = 0;
     private static final int LIST_GAMES = 1;
@@ -997,14 +997,14 @@ public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.
             alert("Góp ý", "Chưa cấu hình máy chủ nên chưa gửi được góp ý.", display.getCurrent());
             return;
         }
-        Panel p = newPanel(Panel.FORM, P_FB, "Góp ý / báo lỗi", "Gửi", "Hủy");
+        Panel p = newPanel(Panel.FORM, P_FB, "Báo lỗi / góp ý", "Gửi", "Hủy");
         p.addInfo(Vi.tr("Về"), itemName == null ? Vi.tr("Chung (cả Monika)") : itemName);
-        p.addChoice(Vi.tr("Loại"), new String[] {Vi.tr("Báo lỗi game"), Vi.tr("Góp ý"), Vi.tr("Khác")},
-            itemId > 0 ? 0 : 1);
+        p.addChoice(Vi.tr("Loại"), new String[] {Vi.tr("Báo lỗi"), Vi.tr("Góp ý"), Vi.tr("Khác")}, 0);
         p.addText(Vi.tr("Nội dung"), "");
         p.addText(Vi.tr("Liên hệ (không bắt buộc)"), "");
         p.addText(Vi.tr("Phép tính"), "");
-        p.addPara(Vi.tr("Mô tả lỗi (game nào, lỗi gì, máy gì). Để lại email hoặc số điện thoại nếu muốn được trả lời. Trả lời phép tính để chống spam."));
+        p.addInfo(Vi.tr("Máy (tự gửi kèm)"), deviceSummary());
+        p.addPara(Vi.tr("Mô tả lỗi: làm gì thì bị lỗi gì. Thông tin máy được gửi kèm tự động. Để lại email hoặc số điện thoại nếu muốn được trả lời. Trả lời phép tính để chống spam."));
         fbItem = itemId;
         fbToken = "";
         show(p);
@@ -1021,6 +1021,44 @@ public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.
         editFor = p;
         editRow = sel;
         show(e);
+    }
+
+    /** Tóm tắt ngắn để người dùng thấy máy mình được nhận diện ra sao. */
+    private String deviceSummary() {
+        String pf = System.getProperty("microedition.platform");
+        return (pf == null ? "?" : pf) + ", " + home.getWidth() + "x" + home.getHeight() + ", Monika " + VERSION;
+    }
+
+    /**
+     * Chi tiết máy gửi kèm báo lỗi (tối đa khoảng 240 ký tự): nền tảng, cấu hình, profile, ngôn ngữ, màn hình, bộ nhớ,
+     * cảm ứng, các cài đặt ảnh hưởng hiển thị và phím, nguồn dữ liệu, lỗi mạng gần nhất.
+     */
+    private String deviceDetail() {
+        StringBuffer sb = new StringBuffer(256);
+        sb.append("pf:").append(sysProp("microedition.platform"));
+        sb.append(";cfg:").append(sysProp("microedition.configuration"));
+        sb.append(";prof:").append(sysProp("microedition.profiles"));
+        sb.append(";loc:").append(sysProp("microedition.locale"));
+        sb.append(";scr:").append(home.getWidth()).append('x').append(home.getHeight());
+        sb.append(display.isColor() ? ";col:" + display.numColors() : ";col:mono");
+        Runtime rt = Runtime.getRuntime();
+        sb.append(";mem:").append(rt.freeMemory() / 1024).append('/').append(rt.totalMemory() / 1024).append('K');
+        sb.append(";touch:").append(home.hasPointerEvents() ? 1 : 0);
+        sb.append(";full:").append(isFull() ? 1 : 0);
+        sb.append(";fit:").append(store.fitScreen ? 1 : 0);
+        sb.append(";nav:").append(store.numNav ? 1 : 0);
+        sb.append(";vi:").append(Vi.mode == Vi.MODE_PLAIN ? "plain" : "dau");
+        sb.append(";src:").append(repo.source).append(repo.stale ? "!" : "");
+        if (Net.lastDiag.length() > 0) {
+            sb.append(";net:").append(Net.lastDiag);
+        }
+        String r = sb.toString();
+        return r.length() > 240 ? r.substring(0, 240) : r;
+    }
+
+    private static String sysProp(String k) {
+        String v = System.getProperty(k);
+        return v == null ? "?" : v;
     }
 
     private static String fbQuestion(Panel p) {
@@ -1085,11 +1123,12 @@ public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.
         final String token = fbToken;
         final int item = fbItem;
         final String dev = store.deviceId;
+        final String detail = deviceDetail();
         p.row(4).label = Vi.tr("Đang gửi...");
         p.repaint();
         new Thread(new Runnable() {
             public void run() {
-                String r = Feedback.send(base, sfx, agent, kind, item, dev, msg, contact, token, ans);
+                String r = Feedback.send(base, sfx, agent, kind, item, dev, detail, msg, contact, token, ans);
                 fbBusy = false;
                 if ("ok".equals(r)) {
                     fbToken = "";
@@ -1148,7 +1187,7 @@ public final class MonikaMidlet extends MIDlet implements CommandListener, Repo.
         p.addItem(Vi.tr(mi(5, "Giới thiệu")));
         p.addItem(Vi.tr(mi(6, "Kiểm tra mạng")));
         p.addItem(Vi.tr(mi(7, "Kiểm tra phím")));
-        p.addItem(Vi.tr(mi(8, "Góp ý / báo lỗi")));
+        p.addItem(Vi.tr(mi(8, "Báo lỗi / góp ý")));
         p.addItem(Vi.tr(mi(9, "Ủng hộ Monika <3")));
         if (updateUrl.length() > 0) {
             p.addItem(Vi.tr(mi(10, "Cập nhật Monika " + updateVer)));

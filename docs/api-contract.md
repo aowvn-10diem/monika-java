@@ -167,3 +167,14 @@ Gửi email: binding `send_email` (`EMAIL`, Cloudflare Email Service, gửi tớ
 **Thumbnail cho `/v1/sc` (2026-12-03):** ảnh nguồn của mình (`/v1/pic`, `/v1/pi`) là ảnh gốc 176x208..240x320, 12-20 KB. Nếu R2 có `th/<tên tệp cuối của URL ảnh>` (JPEG vừa khung 144x144, ~3 KB, sinh bằng `tools/make_thumbs.py`) thì `/v1/sc` phát bản đó (header `x-monika-th: 1`), chưa có thì phát ảnh gốc như cũ. Worker cache biên `/v1/sc` (trúng cache thì không đụng D1/R2). Quản trị (Bearer `THUMB_TOKEN` hoặc `UP_TOKEN`): `GET /v1/admin/th/list?after=&limit=` (mục thiếu thumbnail), `GET /v1/admin/th/orig/<id>` (ảnh gốc), `PUT /v1/admin/th/put/<tên>` (nhận JPEG 100 B..60 KB). App không cần đổi.
 
 **Lịch sinh thumbnail:** workflow `thumbs` (.github/workflows/thumbs.yml) chạy 02:17 giờ VN mỗi ngày, tối đa 150 ảnh mỗi lượt, cần secret repo `THUMB_TOKEN` + `MONIKA_KEY`. `GET /v1/admin/th/list` trả `paused` (không giao việc) khi R2 khóa ghi hoặc D1/Worker ở bậc tiết kiệm.
+
+## v7: nút Báo lỗi + tự nhận diện máy (app 0.7.4, template 2026-12-07)
+
+Dùng lại hệ thống góp ý v4 (cùng `POST /v1/fb`, cùng bảng D1 `feedback`, không đổi lược đồ, không route mới). Thêm:
+
+- Tham số mới của `POST /v1/fb`: `x` = chi tiết máy do client tự thu (≤ 240 ký tự), `u` = trang đang xem (đường dẫn, ≤ 100). Worker gộp `d` (mã thiết bị) + `x` + (web) `OM:`/`UA:` từ tiêu đề Opera Mini `X-OperaMini-Phone`, `X-OperaMini-Phone-UA` + `lang:` + `trang:` vào **cột `dev`** (tối đa 300 ký tự). Email tổng hợp in "máy ...". App cũ (không gửi `x`) vẫn chạy.
+- App gửi `x` dạng `pf:<nền tảng>;cfg:;prof:;loc:;scr:WxH;col:;mem:<trống>/<tổng>K;touch:;full:;fit:;nav:;vi:;src:;net:<lỗi mạng gần nhất>`.
+- Web: `GET /fb?k=bug|idea|other&u=<đường dẫn>[&g=|&p=]`: chọn sẵn loại (mặc định Báo lỗi), form hiện UA máy, máy có JavaScript tự điền ô ẩn `x` (độ phân giải màn hình, cửa sổ, dpr, nền tảng, ngôn ngữ, loại mạng). Không có JavaScript thì vẫn gửi được, thiếu `x`.
+- Mã lỗi mới: `wait` (429, mới gửi trong vòng `FB_COOLDOWN` ms, mặc định 60000, cùng máy), `junk` (400, nội dung dưới 3 ký tự khác nhau, ví dụ `aaaaaa`).
+- Tiết kiệm D1: cooldown dùng luôn hàng đếm theo máy (`SELECT n,t`, không thêm lượt đọc); `DELETE FROM fb_rl` dọn hàng cũ chỉ chạy ở tin đầu tiên của mỗi ngày (trước đây mỗi tin quét bảng). Tin bị từ chối (captcha, cooldown, vô nghĩa, trần) vẫn **không ghi D1**. Mỗi tin nhận thật 4 hàng ghi (5 ở tin đầu ngày).
+- Template: nút cam "Báo lỗi (tự gửi kèm thông tin máy)" ở chân trang mọi trang, link cuối bài đổi sang `?k=bug&p=<mã bài>`; script nhỏ cuối template gắn `&u=<đường dẫn đang xem>` vào mọi link có class `fbl`.

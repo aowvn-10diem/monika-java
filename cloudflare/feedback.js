@@ -7,16 +7,21 @@
 //   3. Binding RL_FB (3 lần/phút/IP) nếu có khai.
 //   4. Độ dài: nội dung 5..400 ký tự, liên hệ <= 60.
 //   5. Trần theo máy (IP băm có muối) 8 tin/ngày, trần toàn site 300 tin/ngày, chống trùng nội dung.
+//   6. Giãn cách tối thiểu FB_COOLDOWN (mặc định 60 giây) giữa hai tin cùng máy (dùng luôn hàng đếm theo máy, không tốn thêm lượt đọc D1), nội dung toàn ký tự lặp bị bỏ.
+// Tự nhận diện máy: app gửi chi tiết máy (x), trang web điền bằng JavaScript nếu có (độ phân giải...) và Worker bổ sung từ tiêu đề HTTP
+// (Opera Mini chuyển UA máy thật qua X-OperaMini-Phone-UA). Tất cả gộp vào cột dev, không đổi lược đồ D1.
 // Trả lời sai captcha hay vượt giới hạn KHÔNG ghi D1 (bảo vệ hạn mức 100.000 hàng ghi/ngày của gói Free).
 import { authed } from "./up.js";
 
 const MIN_AGE = 3000, MAX_AGE = 30 * 60000;
 const DAY_CAP_IP = 8, DAY_CAP_ALL = 300;
 const MSG_MIN = 5, MSG_MAX = 400, CONTACT_MAX = 60;
+const DEV_MAX = 300, X_MAX = 240, PAGE_MAX = 100;
+const COOLDOWN = 60000; // giãn cách tối thiểu giữa hai tin cùng máy
 const MIN_GAP = 30 * 60000; // khoảng cách tối thiểu giữa hai email tổng hợp
 const BATCH = 40;
 const TZ = 7 * 3600000;
-const KINDS = { bug: "Báo lỗi game", idea: "Góp ý", other: "Khác" };
+const KINDS = { bug: "Báo lỗi", idea: "Góp ý", other: "Khác" };
 
 const enc = new TextEncoder();
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -82,6 +87,24 @@ function clientKey(req) {
   return /Opera Mini/i.test(ua) && /^[0-9a-f.:]{3,45}$/i.test(xff) ? xff : ip;
 }
 
+// Nội dung vô nghĩa (aaaaa, 11111, ......): ít hơn 3 ký tự khác nhau.
+const isJunk = (m) => new Set(m.toLowerCase().replace(/\s+/g, "")).size < 3;
+// Chi tiết máy: x do client gửi, bổ sung từ tiêu đề HTTP. Opera Mini gửi UA/tên máy thật ở X-OperaMini-Phone-UA, X-OperaMini-Phone.
+function devInfo(f, req) {
+  const h = (k) => clip(req.headers.get(k), 80);
+  const parts = [clip(f.get("d"), 24), clip(f.get("x"), X_MAX)];
+  if (f.get("s") !== "app") {
+    const mp = h("x-operamini-phone"), mu = h("x-operamini-phone-ua");
+    if (mp) parts.push("OM:" + mp);
+    if (mu) parts.push("UA:" + mu);
+    const al = h("accept-language").split(",")[0];
+    if (al) parts.push("lang:" + al.slice(0, 12));
+  }
+  const u = clip(f.get("u"), PAGE_MAX).replace(/[<>"\s]/g, "");
+  if (u) parts.push("trang:" + u);
+  return parts.filter(Boolean).join(" | ").slice(0, DEV_MAX);
+}
+
 const resp = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*" } });
 const plain = (s, status = 200) => new Response(s, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*" } });
 
@@ -92,6 +115,8 @@ const MSG = {
   expired: "Câu hỏi đã hết hạn, hãy mở lại form.",
   too_fast: "Gửi nhanh quá, đợi vài giây rồi gửi lại.",
   slow: "Bạn gửi quá nhiều, thử lại sau.",
+  wait: "Bạn vừa gửi xong, đợi khoảng một phút rồi gửi tiếp.",
+  junk: "Nội dung chưa rõ nghĩa, hãy mô tả cụ thể hơn.",
   full: "Hệ thống đang nhận quá nhiều góp ý hôm nay, thử lại ngày mai.",
   big: "Dữ liệu gửi lên quá lớn.",
 };
@@ -111,6 +136,7 @@ export async function submit(env, req, now = Date.now()) {
   if (f.get("w")) return fake(); // ô bẫy trên web: người thật không thấy nên không điền
   const msg = clip(f.get("m"), MSG_MAX), contact = clip(f.get("c"), CONTACT_MAX);
   if (msg.length < MSG_MIN) return reply(out, 400, "short");
+  if (isJunk(msg)) return reply(out, 400, "junk");
   const rl = env.RL_FB;
   if (rl && typeof rl.limit === "function") {
     try { if (!(await rl.limit({ key: clientKey(req) || "?" })).success) return reply(out, 429, "slow"); } catch (_) {}
@@ -121,7 +147,7 @@ export async function submit(env, req, now = Date.now()) {
   const kind = KINDS[f.get("k")] ? f.get("k") : "other";
   const item = /^\d{1,9}$/.test(f.get("g") || "") ? parseInt(f.get("g"), 10) : 0;
   const src = f.get("s") === "app" ? "app" : "web";
-  const ver = clip(f.get("v"), 20), dev = clip(f.get("d"), 24), ua = clip(req.headers.get("user-agent"), 120);
+  const ver = clip(f.get("v"), 20), dev = devInfo(f, req), ua = clip(req.headers.get("user-agent"), 120);
   const nonce = String(f.get("q")).split(".")[1];
   const salt = secretOf(env);
   const day = Math.floor((now + TZ) / 86400000);
@@ -131,16 +157,20 @@ export async function submit(env, req, now = Date.now()) {
     await ensure(env);
     const db = env.DB;
     if (await db.prepare("SELECT 1 x FROM feedback WHERE hash=? AND t>?").bind(hash, now - 86400000).first()) return fake(); // gửi trùng
-    const mine = await db.prepare("SELECT n FROM fb_rl WHERE k=?").bind(`i:${ipk}:${day}`).first();
+    const mine = await db.prepare("SELECT n,t FROM fb_rl WHERE k=?").bind(`i:${ipk}:${day}`).first();
     if (mine && mine.n >= DAY_CAP_IP) return reply(out, 429, "slow");
+    const gap = env.FB_COOLDOWN != null && env.FB_COOLDOWN !== "" ? Number(env.FB_COOLDOWN) : COOLDOWN;
+    if (mine && now - mine.t < gap) return reply(out, 429, "wait");
     const all = await db.prepare("SELECT n FROM fb_rl WHERE k=?").bind(`all:${day}`).first();
     if (all && all.n >= DAY_CAP_ALL) return reply(out, 429, "full");
-    await db.batch([
+    const stmts = [
       db.prepare("INSERT INTO feedback(t,kind,item,src,ver,ua,dev,msg,contact,ipk,hash,nonce) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(now, kind, item, src, ver, ua, dev, msg, contact, ipk, hash, nonce),
       db.prepare("INSERT INTO fb_rl(k,n,t) VALUES(?,1,?) ON CONFLICT(k) DO UPDATE SET n=n+1, t=excluded.t").bind(`i:${ipk}:${day}`, now),
       db.prepare("INSERT INTO fb_rl(k,n,t) VALUES(?,1,?) ON CONFLICT(k) DO UPDATE SET n=n+1, t=excluded.t").bind(`all:${day}`, now),
-      db.prepare("DELETE FROM fb_rl WHERE t<?").bind(now - 3 * 86400000),
-    ]);
+    ];
+    // Dọn hàng đếm cũ chỉ ở tin đầu tiên của ngày (tránh quét bảng mỗi lần gửi).
+    if (!all) stmts.push(db.prepare("DELETE FROM fb_rl WHERE t<?").bind(now - 3 * 86400000));
+    await db.batch(stmts);
   } catch (e) {
     if (/UNIQUE/i.test(String(e && e.message))) return reply(out, 400, "expired"); // token đã dùng rồi
     return reply(out, 500, "slow");
@@ -159,10 +189,10 @@ const hesc = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&":
 const CSS = "body{background:#1b0a38;color:#fff;font:15px Arial,sans-serif;margin:0;padding:8px}h3{color:#ff7a1a;margin:4px 0}a{color:#ff9a4a}input,select,textarea{font:inherit;max-width:100%}.n{color:#cdbfe8;font-size:12px}.ok{background:#1a7f4b;padding:8px}.er{background:#8a2040;padding:8px}";
 function page(note, ok, form) {
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Góp ý / báo lỗi · Monika</title><style>${CSS}</style></head><body>` +
-    `<h3>Góp ý / báo lỗi game</h3>${note ? `<p class="${ok ? "ok" : "er"}">${hesc(note)}</p>` : ""}${form || ""}<p><a href="http://m.justmonika.top/">← Về Monika</a></p></body></html>`;
+    `<h3>Báo lỗi / góp ý</h3>${note ? `<p class="${ok ? "ok" : "er"}">${hesc(note)}</p>` : ""}${form || ""}<p><a href="http://m.justmonika.top/">← Về Monika</a></p></body></html>`;
 }
 // game = mục API (items.n), post = mã bài Blogger (data:post.id trong template, lưu ở items.src)
-export async function formPage(env, game, post) {
+export async function formPage(env, game, post, kind, from, req) {
   const c = await newChallenge(env);
   let it = null;
   const g = /^\d{1,9}$/.test(game || "") ? parseInt(game, 10) : 0;
@@ -170,17 +200,26 @@ export async function formPage(env, game, post) {
     if (g) it = await env.DB.prepare("SELECT n,title FROM items WHERE n=?").bind(g).first();
     else if (/^\d{1,20}$/.test(post || "")) it = await env.DB.prepare("SELECT n,title FROM items WHERE src=?").bind(post).first();
   } catch (_) {}
+  const k = KINDS[kind] ? kind : "";
+  const sel = (v) => (v === (k || "bug") ? " selected" : "");
+  const u = clip(from, PAGE_MAX).replace(/[<>"\s]/g, "");
+  // Tên máy hiển thị cho người dùng thấy cái gì được gửi kèm (UA luôn có; Opera Mini kèm tên máy thật).
+  const ua = req ? clip(req.headers.get("x-operamini-phone-ua") || req.headers.get("user-agent"), 90) : "";
   const form = `<form method="post" action="/v1/fb">` +
+    (u ? `<input type="hidden" name="u" value="${hesc(u)}">` : "") +
+    `<input type="hidden" name="x" id="mx" value="">` +
     (it ? `<p>Về game: <b>${hesc(it.title)}</b></p><input type="hidden" name="g" value="${it.n}">` : "") +
     `<input type="hidden" name="q" value="${hesc(c.t)}"><input type="hidden" name="s" value="web">` +
     `<table cellpadding="3" cellspacing="0" width="100%">` +
-    `<tr><td>Loại</td><td><select name="k"><option value="bug">Báo lỗi game</option><option value="idea">Góp ý</option><option value="other">Khác</option></select></td></tr>` +
+    `<tr><td>Loại</td><td><select name="k"><option value="bug"${sel("bug")}>Báo lỗi</option><option value="idea"${sel("idea")}>Góp ý</option><option value="other"${sel("other")}>Khác</option></select></td></tr>` +
     `<tr><td colspan="2">Nội dung (tối đa ${MSG_MAX} ký tự)<br><textarea name="m" rows="6" cols="30" maxlength="${MSG_MAX}"></textarea></td></tr>` +
     `<tr><td colspan="2">Liên hệ, không bắt buộc (email hoặc số điện thoại)<br><input name="c" size="30" maxlength="${CONTACT_MAX}"></td></tr>` +
     `<tr><td colspan="2" style="display:none">Đừng điền ô này <input name="w" size="10" tabindex="-1" autocomplete="off"></td></tr>` +
     `<tr><td colspan="2">Chống spam: <b>${hesc(c.q)}</b> <input name="a" size="4" maxlength="3" inputmode="numeric"></td></tr>` +
     `<tr><td colspan="2"><input type="submit" value="Gửi góp ý"></td></tr></table></form>` +
-    `<p class="n">Góp ý được gửi tới ban quản trị Monika. Tin nhắn không công khai.</p>`;
+    `<p class="n">Tự gửi kèm thông tin máy để dễ sửa lỗi${ua ? ": " + hesc(ua) : ""}. Tin nhắn không công khai.</p>` +
+    // Máy có JavaScript: điền thêm độ phân giải, tỉ lệ điểm ảnh, ngôn ngữ, nền tảng. Máy không có thì bỏ qua, Worker vẫn đọc được UA.
+    `<script>try{var s=screen,n=navigator,c=n.connection||{};document.getElementById("mx").value=("scr:"+s.width+"x"+s.height+" win:"+(window.innerWidth||0)+"x"+(window.innerHeight||0)+" dpr:"+(window.devicePixelRatio||1)+" pf:"+(n.platform||"")+" lang:"+(n.language||"")+(c.effectiveType?" net:"+c.effectiveType:"")).slice(0,200)}catch(e){}</script>`;
   return new Response(page("", false, form), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
